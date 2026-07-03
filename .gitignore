@@ -1,0 +1,4 @@
+edsm_cache.json
+*.csv
+route.txt
+__pycache__/
