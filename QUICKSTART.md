@@ -1,0 +1,35 @@
+# Quickstart — Exobiologie-Route in 3 Schritten
+
+Voraussetzungen (bereits eingerichtet): Python, EDMC mit SpanshRouter-Plugin.
+Bei Fehlern → Fehlertabelle in der README.md.
+
+## 1. Spansh-Export holen
+
+- https://spansh.co.uk → Body-Suche → Kriterien setzen, Referenz = aktuelle Position
+- **Spalten X, Y, Z mit exportieren** (vor dem Download prüfen)
+- Einfach herunterladen — die Datei kann im Downloads-Ordner bleiben
+
+## 2. Route erstellen: Doppelklick auf `route.bat`
+
+Das Skript findet den neuesten Spansh-Export automatisch (Downloads + Projektordner),
+liest deine aktuelle Position aus den Elite-Journal-Dateien und schreibt `route.csv`.
+
+Kurzcheck der Ausgabe: richtige Export-Datei? richtiges System? „Koordinaten in CSV: ja"?
+
+Optional per Terminal statt Doppelklick:
+```powershell
+python optimizer.py                  # Vollautomatik
+python optimizer.py --min-bodies 3   # nur dichtere Systeme
+python optimizer.py export.csv --start "System XY"   # alles manuell wie frueher
+```
+
+## 3. Route laden und fliegen
+
+- EDMC starten (bleibt die ganze Session offen)
+- SpanshRouter → Import → **`route.csv`** (nicht den Spansh-Export!)
+- Kurzcheck: Wegpunktanzahl = gefilterte Systeme + 1
+- Falls du noch im Startsystem stehst: einmal Relog (Hauptmenü und zurück)
+- Galaxy Map → Suchfeld → **Strg+V** → Route plotten → springen;
+  jeder erreichte Wegpunkt legt den nächsten automatisch ins Clipboard
+- Clipboard leer? → Button „Next waypoint". Aufhören geht jederzeit,
+  der Fortschritt wird gespeichert.

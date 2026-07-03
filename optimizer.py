@@ -206,22 +206,100 @@ def total_length(route):
 
 
 # ----------------------------
+# AUTO-DETECTION
+# ----------------------------
+def find_spansh_csv():
+    """Sucht den neuesten Spansh-Export im aktuellen Ordner und in Downloads.
+    Erkennung: Header enthaelt 'System Name'. Eigene route*.csv werden ignoriert."""
+    from pathlib import Path
+    candidates = []
+    for folder in (Path.cwd(), Path.home() / "Downloads"):
+        if not folder.is_dir():
+            continue
+        for p in folder.glob("*.csv"):
+            if p.name.lower().startswith("route"):
+                continue
+            try:
+                with open(p, encoding="utf-8-sig", errors="ignore") as f:
+                    if "System Name" in f.readline():
+                        candidates.append(p)
+            except OSError:
+                continue
+    if not candidates:
+        return None
+    return max(candidates, key=lambda p: p.stat().st_mtime)
+
+
+def find_current_position():
+    """Liest aktuelles System + Koordinaten aus den Elite-Journal-Dateien.
+    Location/FSDJump/CarrierJump-Events enthalten StarSystem und StarPos [x,y,z]."""
+    from pathlib import Path
+    base = os.environ.get("ED_JOURNAL_DIR") or str(
+        Path.home() / "Saved Games" / "Frontier Developments" / "Elite Dangerous")
+    base = Path(base)
+    if not base.is_dir():
+        return None
+    journals = sorted(base.glob("Journal*.log"),
+                      key=lambda p: p.stat().st_mtime, reverse=True)
+    for jf in journals[:3]:  # neueste Datei zuerst, max. 3 zurueckschauen
+        try:
+            with open(jf, encoding="utf-8", errors="ignore") as f:
+                lines = f.readlines()
+        except OSError:
+            continue
+        for line in reversed(lines):
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if ev.get("event") in ("Location", "FSDJump", "CarrierJump") \
+                    and "StarPos" in ev and "StarSystem" in ev:
+                x, y, z = ev["StarPos"]
+                return {"name": ev["StarSystem"], "bodies": 0,
+                        "x": x, "y": y, "z": z}
+    return None
+
+
+# ----------------------------
 # MAIN
 # ----------------------------
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("csvfile", help="Spansh body search export")
-    ap.add_argument("--start", required=True, help="Aktuelles System (Startpunkt)")
+    ap.add_argument("csvfile", nargs="?",
+                    help="Spansh body search export (leer = automatisch den "
+                         "neuesten Export in Downloads/aktuellem Ordner nehmen)")
+    ap.add_argument("--start", help="Aktuelles System (leer = automatisch aus "
+                                    "den Elite-Journal-Dateien lesen)")
     ap.add_argument("--start-coords", nargs=3, type=float, metavar=("X", "Y", "Z"),
                     help="Startkoordinaten direkt angeben (aus der Galaxy Map), "
                          "umgeht EDSM komplett")
     ap.add_argument("--min-bodies", type=int, default=2,
                     help="Minimale Anzahl Kandidaten-Bodies pro System (default 2)")
-    ap.add_argument("--out", metavar="DATEI",
-                    help="Route zusaetzlich in Datei schreiben. Endung .txt = "
+    ap.add_argument("--out", metavar="DATEI", default="route.csv",
+                    help="Ausgabedatei (default: route.csv). Endung .txt = "
                          "ein Systemname pro Zeile, .csv = Format fuer das "
                          "EDMC-Plugin 'Spansh Router'")
     args = ap.parse_args()
+
+    if args.csvfile is None:
+        found = find_spansh_csv()
+        if found is None:
+            print("FEHLER: Kein Spansh-Export gefunden (gesucht in Downloads und "
+                  "aktuellem Ordner). Datei als Argument angeben.", file=sys.stderr)
+            sys.exit(1)
+        args.csvfile = str(found)
+        print(f"Verwende Export: {args.csvfile}")
+
+    auto_start = None
+    if args.start is None and args.start_coords is None:
+        auto_start = find_current_position()
+        if auto_start is None:
+            print("FEHLER: Position nicht aus Journal lesbar (Elite mindestens "
+                  "einmal gestartet?). Alternative: --start \"Systemname\".",
+                  file=sys.stderr)
+            sys.exit(1)
+        args.start = auto_start["name"]
+        print(f"Aktuelle Position (aus Journal): {args.start}")
 
     systems = load_spansh(args.csvfile)
     print(f"Systeme in CSV: {len(systems)}")
@@ -259,6 +337,8 @@ def main():
     if start_coords is None and args.start_coords:
         x, y, z = args.start_coords
         start_coords = {"name": start_name, "bodies": 0, "x": x, "y": y, "z": z}
+    if start_coords is None and auto_start is not None:
+        start_coords = auto_start
     if start_coords is None:
         c = fetch_coords_edsm(start_name, cache)
         if c is None:
