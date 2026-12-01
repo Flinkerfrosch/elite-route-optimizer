@@ -1,4 +1,9 @@
 edsm_cache.json
 *.csv
-route.txt
+route*.txt
 __pycache__/
+.venv/
+venv/
+.vscode/
+.idea/
+.claude/settings.local.json
