@@ -288,7 +288,7 @@ def find_current_position():
     base = Path(base)
     if not base.is_dir():
         return None
-    journals = sorted(base.glob("Journal*.log"),
+    journals = sorted(base.glob("Journal.*.log"),
                       key=lambda p: p.stat().st_mtime, reverse=True)
     for jf in journals[:3]:  # neueste Datei zuerst, max. 3 zurueckschauen
         try:
