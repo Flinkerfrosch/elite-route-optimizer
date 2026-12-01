@@ -398,7 +398,8 @@ def main():
                       "body_names": short_body_names(name, e["bodies"]), **coords})
 
     start_coords = None
-    start_name = args.start.strip()
+    # Nur --start-coords ohne --start: Startpunkt hat keinen Systemnamen
+    start_name = (args.start or "Startkoordinaten").strip()
     for n in nodes:
         if n["name"].lower() == start_name.lower():
             start_coords = n
