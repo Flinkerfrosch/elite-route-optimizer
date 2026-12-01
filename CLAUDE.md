@@ -40,8 +40,10 @@ Umgebungsvariable `ED_JOURNAL_DIR` setzen (alle drei Skripte beachten sie).
 ## Architektur `optimizer.py`
 
 Ablauf in `main()`:
-1. CSV finden (`find_spansh_csv`: neueste `*.csv` mit `System Name` im Header, Dateien
-   `route*` werden ignoriert, damit eigene Ausgaben nie als Input erkannt werden) und
+1. CSV finden (`find_spansh_csv`: neueste `*.csv`, deren Header laut `is_body_search_header`
+   eine System- UND eine Body-Spalte hat; andere Spansh-Exporte wie der Routenplaner werden
+   übersprungen und gezählt; Dateien `route*` werden ignoriert, damit eigene Ausgaben nie als
+   Input erkannt werden; ausgegeben wird nur der Dateiname, nie der Pfad) und
    Startposition finden (`find_current_position`: letztes Location/FSDJump/CarrierJump mit `StarPos`).
 2. `load_spansh`: Header-Varianten über `pick_col` + Kandidatenlisten (`SYSTEM_COLS`, `BODY_COLS`,
    `COORD_COLS`); `unwrap_double_encoded` repariert CSVs, die Excel/Copy-Paste doppelt gequotet hat.
