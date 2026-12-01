@@ -16,6 +16,11 @@ liest deine aktuelle Position aus den Elite-Journal-Dateien und schreibt `route.
 
 Kurzcheck der Ausgabe: richtige Export-Datei? richtiges System? „Koordinaten in CSV: ja"?
 
+Varianten (gleicher Ablauf, eigene Ausgabedatei):
+- `route_alle.bat` → auch Systeme mit nur 1 Kandidaten → `route_alle.csv`
+- `route_korridor.bat` → nur Ziele auf dem Weg Richtung Sagittarius A* → `route_korridor.csv`
+  (im Terminal z. B. `route_korridor.bat --ziel Colonia --korridor 300`)
+
 Optional per Terminal statt Doppelklick:
 ```powershell
 python optimizer.py                  # Vollautomatik

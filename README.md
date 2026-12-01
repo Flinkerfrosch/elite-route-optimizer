@@ -1,6 +1,6 @@
 # Elite Dangerous Exobiologie-Routenplaner — Anleitung
 
-Stand: Juli 2026. Workflow: Spansh-Bodysuche → `optimizer.py` → EDMC SpanshRouter-Plugin.
+Stand: Dezember 2026. Workflow: Spansh-Bodysuche → `optimizer.py` → EDMC SpanshRouter-Plugin.
 
 **Was das Tool macht:** Nimmt einen CSV-Export der Spansh-Bodysuche, filtert Systeme mit
 mindestens 2 Kandidaten-Planeten, berechnet eine kurze Route ab deiner Position
@@ -38,13 +38,18 @@ mindestens 2 Kandidaten-Planeten, berechnet eine kurze Route ab deiner Position
 
 ## Schritt 2: Route berechnen
 
+Am einfachsten: **Doppelklick auf `route.bat`** (bzw. `python optimizer.py` ohne Argumente).
+Dann wird der neueste Spansh-Export gesucht (Downloads + Projektordner) und die aktuelle
+Position aus den Elite-Journals gelesen. Manuell geht weiterhin:
+
 ```powershell
 cd <Projektverzeichnis>
 python optimizer.py body1.csv --start "Prooe Flyi HO-W c3-116" --out route.csv
 ```
 
-- `body1.csv` — Dateiname des Spansh-Exports
-- `--start` — Name des aktuellen Systems, **in Anführungszeichen** (Leerzeichen!)
+- `body1.csv` — Dateiname des Spansh-Exports (optional, leer = automatisch)
+- `--start` — Name des aktuellen Systems, **in Anführungszeichen** (Leerzeichen!);
+  optional, leer = Position aus dem Journal
 - `--out route.csv` — Endung `.csv` = Format für das EDMC-Plugin.
   Endung `.txt` = nur eine Namensliste zum manuellen Kopieren (vom Plugin NICHT lesbar)
 - Optional `--min-bodies 3` — nur Systeme mit ≥ 3 Kandidaten (Standard: 2)
@@ -57,6 +62,25 @@ python optimizer.py body1.csv --start "Prooe Flyi HO-W c3-116" --out route.csv
   Export war ohne X/Y/Z.
 - „Systeme mit >= 2 Bodies: N" — merk dir N. Das Plugin muss später N+1 Wegpunkte zeigen.
 - Route beginnt mit deinem Startsystem an Position 0.
+- Hinter jedem System stehen die Körper-Kurznamen (z. B. `-> A 2, B 1`); dieselben
+  stehen in `route.csv` in der Spalte **`Body Names`**.
+- Ist `route.csv` gesperrt (z. B. noch in Excel offen), schreibt das Skript nach
+  `route_HHMMSS.csv` und meldet das — dann diese Datei importieren.
+
+### Varianten
+
+- `route_alle.bat` — auch Systeme mit nur 1 Kandidaten (`--min-bodies 1`), schreibt `route_alle.csv`
+- `route_korridor.bat` — Korridor-Modus Richtung Sagittarius A*, schreibt `route_korridor.csv`
+
+**Korridor-Modus:** Statt einer Rundroute werden nur Ziele entlang der Linie
+Start → Ziel genommen und in Flugrichtung sortiert (danach 2-opt).
+- `--ziel NAME` — bekanntes Ziel: `Sagittarius A*`, `Colonia`, `Beagle Point`
+- `--ziel-coords X Y Z` — beliebiges Ziel mit Koordinaten aus der Galaxy Map
+- `--korridor LY` — max. seitlicher Abstand zur Linie (ohne Angabe: alles zwischen Start und Ziel)
+
+```powershell
+python optimizer.py --ziel Colonia --korridor 300 --out route_korridor.csv
+```
 
 ## Schritt 3: Route ins Plugin laden
 
@@ -88,7 +112,8 @@ python optimizer.py body1.csv --start "Prooe Flyi HO-W c3-116" --out route.csv
 
 | Symptom | Ursache | Lösung |
 |---|---|---|
-| `error: the following arguments are required: --start` | `--start` vergessen | Systemname mit `--start "..."` angeben |
+| Falsches Startsystem / Position nicht gefunden | Journal veraltet oder nicht lesbar | Systemname mit `--start "..."` angeben (sonst optional) |
+| `HINWEIS: 'route.csv' ist gesperrt` | Datei noch in Excel o. ä. offen | Route steht in `route_HHMMSS.csv` — die importieren oder Excel schließen |
 | `--start` schluckt den CSV-Namen | Argumentreihenfolge: `--start body1.csv` geschrieben | CSV ist Positionsargument, `--start` bekommt den Systemnamen |
 | `FEHLER: Keine System-Spalte gefunden` + Header als ein einziger String | CSV doppelt kodiert (Excel/Copy-Paste) | Aktuelle Skriptversion entpackt automatisch; besser: Original-Download verwenden |
 | Massenhaft `HTTP 403` | EDSM/Cloudflare blockt Python-requests | Nicht fixen — CSV mit X/Y/Z-Spalten neu exportieren, dann ist EDSM unnötig |
@@ -103,8 +128,13 @@ python optimizer.py body1.csv --start "Prooe Flyi HO-W c3-116" --out route.csv
 | Datei | Zweck |
 |---|---|
 | `optimizer.py` | Das Skript (Filter + Routing + Export) |
+| `route.bat` | Doppelklick: Vollautomatik → `route.csv` |
+| `route_alle.bat` | Wie `route.bat`, auch Systeme mit 1 Kandidaten → `route_alle.csv` |
+| `route_korridor.bat` | Korridor-Modus Richtung Sagittarius A* → `route_korridor.csv` |
+| `QUICKSTART.md` | Kurzanleitung |
 | `body1.csv` (o. ä.) | Roher Spansh-Export — Input, niemals ins Plugin laden |
 | `route.csv` | Berechnete Route — DAS ist die Plugin-Importdatei |
+| `route_alle.csv`, `route_korridor.csv`, `route_HHMMSS.csv` | Routen aus den Varianten bzw. Ausweichdatei |
 | `route.txt` | Namensliste für manuelles Kopieren (optional) |
 | `edsm_cache.json` | Cache für EDSM-Abfragen; kann gelöscht werden, wird neu aufgebaut |
 | `onhand.py` / `onhand.bat` | Zeigt, welche Exobiologie-Proben du gerade dabei hast (siehe unten) |

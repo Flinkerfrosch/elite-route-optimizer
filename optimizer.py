@@ -8,7 +8,9 @@ Exobiology route optimizer for Spansh body search exports.
 - Route: Nearest Neighbor ab definiertem Startsystem + 2-opt Verbesserung
 
 Usage:
+    python optimizer.py                     # Vollautomatik: neuester Export + Position aus Journal
     python optimizer.py spansh.csv --start "Dein Startsystem" [--min-bodies 2]
+    python optimizer.py --ziel "Sagittarius A*" --korridor 300 --out route_korridor.csv
 """
 
 import argparse
@@ -201,6 +203,53 @@ def two_opt(route, max_passes=10):
     return route
 
 
+def short_body_names(system, bodies):
+    """Kuerzt Body-Namen fuers FSS: 'Sys AB-C d1-2 A 2' -> 'A 2'.
+    Platzhalter (row_N, wenn die CSV keine Body-Spalte hat) werden ignoriert."""
+    out = []
+    for b in bodies:
+        if b.startswith("row_"):
+            continue
+        if b.lower().startswith(system.lower()):
+            b = b[len(system):].strip() or b
+        out.append(b)
+    return sorted(out)
+
+
+# Bekannte Ziele fuer den Korridor-Modus (Koordinaten wie in der Galaxy Map)
+KNOWN_TARGETS = {
+    "sagittarius a*": (25.21875, -20.90625, 25899.96875),
+    "colonia": (-9530.5, -910.28125, 19808.125),
+    "beagle point": (-1111.5625, -134.21875, 65269.75),
+}
+
+
+def corridor_order(start, target, nodes, max_offset=None):
+    """Sortiert Ziele entlang der Linie Start -> Ziel.
+    t = wie weit ein System auf der Linie vorankommt (ly ab Start),
+    offset = seitlicher Abstand zur Linie (ly).
+    Systeme hinter dem Start oder hinter dem Ziel fliegen raus,
+    mit max_offset zusaetzlich alles, was zu weit seitlich liegt."""
+    d = [target[k] - start[k] for k in "xyz"]
+    length = math.sqrt(sum(c * c for c in d))
+    if length < 1:
+        return nodes, []
+    u = [c / length for c in d]
+    kept, dropped = [], []
+    for n in nodes:
+        v = [n[k] - start[k] for k in "xyz"]
+        t = sum(a * b for a, b in zip(v, u))
+        proj = [start[k] + t * uk for k, uk in zip("xyz", u)]
+        offset = math.sqrt(sum((n[k] - pk) ** 2 for k, pk in zip("xyz", proj)))
+        n["t"], n["offset"] = t, offset
+        if t < 0 or t > length or (max_offset is not None and offset > max_offset):
+            dropped.append(n)
+        else:
+            kept.append(n)
+    kept.sort(key=lambda n: n["t"])
+    return kept, dropped
+
+
 def total_length(route):
     return sum(dist(route[k], route[k + 1]) for k in range(len(route) - 1))
 
@@ -279,7 +328,27 @@ def main():
                     help="Ausgabedatei (default: route.csv). Endung .txt = "
                          "ein Systemname pro Zeile, .csv = Format fuer das "
                          "EDMC-Plugin 'Spansh Router'")
+    ap.add_argument("--ziel", metavar="NAME",
+                    help="Korridor-Modus: Route entlang der Linie zu diesem Ziel "
+                         f"(bekannt: {', '.join(t.title() for t in KNOWN_TARGETS)})")
+    ap.add_argument("--ziel-coords", nargs=3, type=float, metavar=("X", "Y", "Z"),
+                    help="Korridor-Modus mit eigenen Zielkoordinaten (Galaxy Map)")
+    ap.add_argument("--korridor", type=float, metavar="LY",
+                    help="Korridor-Modus: max. seitlicher Abstand zur Linie in ly "
+                         "(leer = alles aus dem Export behalten)")
     args = ap.parse_args()
+
+    target = None
+    if args.ziel_coords:
+        target = dict(zip("xyz", args.ziel_coords))
+    elif args.ziel:
+        key = args.ziel.strip().lower()
+        if key not in KNOWN_TARGETS:
+            print(f"FEHLER: Ziel '{args.ziel}' unbekannt. Bekannt: "
+                  f"{', '.join(t.title() for t in KNOWN_TARGETS)}. "
+                  f"Alternative: --ziel-coords X Y Z", file=sys.stderr)
+            sys.exit(1)
+        target = dict(zip("xyz", KNOWN_TARGETS[key]))
 
     if args.csvfile is None:
         found = find_spansh_csv()
@@ -325,7 +394,8 @@ def main():
         if coords is None:
             print(f"UEBERSPRUNGEN (keine Koordinaten): {name}", file=sys.stderr)
             continue
-        nodes.append({"name": name, "bodies": len(e["bodies"]), **coords})
+        nodes.append({"name": name, "bodies": len(e["bodies"]),
+                      "body_names": short_body_names(name, e["bodies"]), **coords})
 
     start_coords = None
     start_name = args.start.strip()
@@ -355,25 +425,53 @@ def main():
         print("Keine Zielsysteme mit Koordinaten.")
         return
 
-    print(f"\nRoute wird berechnet ({len(nodes)} Ziele)...")
-    route = nearest_neighbor(start_coords, nodes)
-    nn_len = total_length(route)
-    route = two_opt(route)
-    opt_len = total_length(route)
-
-    print(f"\nNearest Neighbor: {nn_len:.1f} ly | nach 2-opt: {opt_len:.1f} ly "
-          f"({(1 - opt_len / nn_len) * 100:.1f}% gespart)")
+    if target is not None:
+        kept, dropped = corridor_order(start_coords, target, nodes, args.korridor)
+        line = dist(start_coords, target)
+        print(f"\nKorridor-Modus: Linie {line:.0f} ly lang | "
+              f"{len(kept)} Ziele auf dem Weg, {len(dropped)} aussortiert "
+              f"(hinter Start/Ziel" + (f" oder > {args.korridor:.0f} ly seitlich)"
+                                        if args.korridor is not None else ")"))
+        if not kept:
+            print("Keine Ziele entlang der Linie. Export oder --korridor pruefen.")
+            return
+        route = [start_coords] + kept
+        nn_len = total_length(route)
+        route = two_opt(route)
+        opt_len = total_length(route)
+        print(f"Sortiert entlang der Linie: {nn_len:.1f} ly | nach 2-opt: "
+              f"{opt_len:.1f} ly ({(1 - opt_len / nn_len) * 100:.1f}% gespart)")
+    else:
+        print(f"\nRoute wird berechnet ({len(nodes)} Ziele)...")
+        route = nearest_neighbor(start_coords, nodes)
+        nn_len = total_length(route)
+        route = two_opt(route)
+        opt_len = total_length(route)
+        print(f"\nNearest Neighbor: {nn_len:.1f} ly | nach 2-opt: {opt_len:.1f} ly "
+              f"({(1 - opt_len / nn_len) * 100:.1f}% gespart)")
 
     print("\n--- ROUTE ---")
     for i in range(len(route)):
         n = route[i]
         jump = f"  (+{dist(route[i - 1], n):.1f} ly)" if i > 0 else "  (Start)"
         bodies = f"  [{n['bodies']} Bodies]" if n["bodies"] else ""
-        print(f"{i:3d}. {n['name']}{bodies}{jump}")
+        names = ", ".join(n.get("body_names", []))
+        names = f"  -> {names}" if names else ""
+        print(f"{i:3d}. {n['name']}{bodies}{jump}{names}")
 
     if args.out:
-        write_route(args.out, route)
-        print(f"\nRoute geschrieben nach: {args.out}")
+        out = args.out
+        try:
+            write_route(out, route)
+        except PermissionError:
+            # Datei ist gesperrt, meistens weil sie noch in Excel o.ae. offen ist
+            stem, ext = os.path.splitext(out)
+            out = f"{stem}_{time.strftime('%H%M%S')}{ext}"
+            print(f"\nHINWEIS: '{args.out}' ist gesperrt (noch in Excel oder einem "
+                  f"anderen Programm offen?). Schreibe stattdessen nach '{out}'.",
+                  file=sys.stderr)
+            write_route(out, route)
+        print(f"\nRoute geschrieben nach: {out}")
 
 
 def write_route(path, route):
@@ -382,10 +480,11 @@ def write_route(path, route):
         # erwartet mindestens eine Spalte 'System Name'
         with open(path, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
-            w.writerow(["System Name", "Bodies", "Jump Distance (LY)"])
+            w.writerow(["System Name", "Bodies", "Jump Distance (LY)", "Body Names"])
             for i, n in enumerate(route):
                 jump = round(dist(route[i - 1], n), 2) if i > 0 else 0
-                w.writerow([n["name"], n["bodies"], jump])
+                w.writerow([n["name"], n["bodies"], jump,
+                            ", ".join(n.get("body_names", []))])
     else:
         with open(path, "w", encoding="utf-8") as f:
             f.write("\n".join(n["name"] for n in route) + "\n")
