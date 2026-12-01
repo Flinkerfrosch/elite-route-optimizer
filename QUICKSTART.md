@@ -33,3 +33,8 @@ python optimizer.py export.csv --start "System XY"   # alles manuell wie frueher
   jeder erreichte Wegpunkt legt den nächsten automatisch ins Clipboard
 - Clipboard leer? → Button „Next waypoint". Aufhören geht jederzeit,
   der Fortschritt wird gespeichert.
+
+## Extra: Was habe ich dabei?
+
+- Doppelklick auf **`onhand.py`** (oder `onhand.bat`) → Proben nach Art und Uhrzeit
+- Fenster bleibt offen bis Enter

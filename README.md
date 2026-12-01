@@ -107,6 +107,21 @@ python optimizer.py body1.csv --start "Prooe Flyi HO-W c3-116" --out route.csv
 | `route.csv` | Berechnete Route — DAS ist die Plugin-Importdatei |
 | `route.txt` | Namensliste für manuelles Kopieren (optional) |
 | `edsm_cache.json` | Cache für EDSM-Abfragen; kann gelöscht werden, wird neu aufgebaut |
+| `onhand.py` / `onhand.bat` | Zeigt, welche Exobiologie-Proben du gerade dabei hast (siehe unten) |
+| `stats.py` | Session-Statistik: Proben/h, Sprünge, Verkäufe mit Basis/Bonus |
+
+## Proben-Übersicht: `onhand.py`
+
+**Doppelklick auf `onhand.py` oder `onhand.bat`** — beides geht. Das Fenster bleibt
+offen, bis du Enter drückst (auch bei Fehlern, damit die Meldung lesbar bleibt).
+Im Terminal ohne Warten: `python onhand.py --no-pause`.
+
+Zeigt die fertig analysierten, noch nicht verkauften Proben: Anzahl pro Art/Variante,
+Liste mit Uhrzeit (Ortszeit) und Körper, plus eine angefangene Probe (1/3, 2/3).
+Liest alle Journals: Analyse = dazu, Verkauf bei Vista Genomics = weg, Tod = alles weg.
+
+Hinweis: Andere `.py`-Dateien (z. B. `stats.py`) schließen sich bei Doppelklick sofort
+wieder — die im Terminal starten oder per `.bat`.
 
 ## Grenzen des Tools
 
