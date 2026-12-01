@@ -25,6 +25,7 @@ Optional per Terminal statt Doppelklick:
 ```powershell
 python optimizer.py                  # Vollautomatik
 python optimizer.py --min-bodies 3   # nur dichtere Systeme
+python optimizer.py --ohne-besuchte 30   # Systeme der letzten 30 Tage auslassen
 python optimizer.py export.csv --start "System XY"   # alles manuell wie frueher
 ```
 

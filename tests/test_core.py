@@ -6,6 +6,7 @@ Alle Daten sind erfunden und entstehen in temporaeren Ordnern
 import csv
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -177,6 +178,59 @@ class PlanRouteTest(unittest.TestCase):
         with self.assertRaises(core.ExobioError):
             core.resolve_target("Nirgendwo")
 
+    def test_besuchte_ausschliessen(self):
+        visited = {"testsystem a", "testsystem c"}
+        res, log = self.plan(min_bodies=1, exclude_visited=visited)
+        self.assertEqual(sorted(self.names(res["route"][1:])),
+                         ["Testsystem B", "Testsystem D"])
+        self.assertEqual(res["stats"]["excluded_visited"], 2)
+        self.assertTrue(any("kuerzlich besucht" in m for m in log.out))
+
+    def test_besuchtes_startsystem_bleibt_start(self):
+        res, _ = self.plan(min_bodies=1, start="Testsystem B", start_coords=None,
+                           exclude_visited={"testsystem b", "testsystem a"})
+        self.assertEqual(self.names(res["route"])[0], "Testsystem B")
+        self.assertNotIn("Testsystem A", self.names(res["route"]))
+        self.assertEqual(res["stats"]["excluded_visited"], 1)
+
+    def test_ohne_ausschluss_keine_meldung(self):
+        res, log = self.plan(min_bodies=1)
+        self.assertNotIn("excluded_visited", res["stats"])
+        self.assertFalse(any("besucht" in m for m in log.out))
+
+    def test_alles_besucht(self):
+        res, _ = self.plan(min_bodies=1, exclude_visited={
+            "testsystem a", "testsystem b", "testsystem c", "testsystem d"})
+        self.assertIsNone(res["route"])
+
+    def test_csv_fehlt(self):
+        with self.assertRaises(core.ExobioError) as cm:
+            self.plan(self.dir / "gibtsnicht.csv")
+        # nur Dateiname, kein Pfad
+        self.assertEqual(str(cm.exception), "CSV-Datei nicht gefunden: gibtsnicht.csv")
+
+    def test_route_coords_round_trip(self):
+        target = {"x": 0, "y": 0, "z": 1000}
+        res, _ = self.plan(min_bodies=1)
+        route_path = str(self.dir / "route.csv")
+        path = core.coords_path_for(route_path)
+        self.assertEqual(Path(path).name, "route_coords.json")
+        core.write_route_coords(path, res["route"], target)
+        data = core.load_route_coords(path)
+        self.assertEqual(data["target"], target)
+        self.assertEqual([s["name"] for s in data["systems"]], self.names(res["route"]))
+        self.assertEqual(data["systems"][1]["x"], res["route"][1]["x"])
+
+    def test_route_coords_fehlt_oder_kaputt(self):
+        self.assertIsNone(core.load_route_coords(self.dir / "fehlt.json"))
+        bad = self.dir / "bad.json"
+        bad.write_text("{kaputt", encoding="utf-8")
+        with self.assertRaises(core.ExobioError):
+            core.load_route_coords(bad)
+        bad.write_text("[1, 2]", encoding="utf-8")
+        with self.assertRaises(core.ExobioError):
+            core.load_route_coords(bad)
+
     def test_write_route_csv(self):
         res, _ = self.plan(min_bodies=1)
         out = self.dir / "route.csv"
@@ -185,6 +239,67 @@ class PlanRouteTest(unittest.TestCase):
             rows = list(csv.DictReader(f))
         self.assertEqual([r["System Name"] for r in rows], self.names(res["route"]))
         self.assertEqual(rows[0]["Jump Distance (LY)"], "0")
+
+
+class VisitedSystemsTest(unittest.TestCase):
+    NOW = datetime(2026, 1, 10, 12, 0, 0, tzinfo=timezone.utc)
+
+    def test_zeitfenster(self):
+        with tempfile.TemporaryDirectory() as d:
+            write_journal(d, "Journal.2025-12-01T100000.01.log", [
+                ev("2025-12-01T10:00:00Z", "FSDJump", StarSystem="Testsystem Alt"),
+            ], mtime=datetime(2025, 12, 1, 11, 0, tzinfo=timezone.utc))
+            write_journal(d, "Journal.2026-01-02T100000.01.log", [
+                ev("2026-01-02T10:00:00Z", "Location", StarSystem="Testsystem Grenze"),
+                ev("2026-01-08T10:00:00Z", "FSDJump", StarSystem="Testsystem Neu"),
+                ev("2026-01-08T10:05:00Z", "CarrierJump", StarSystem="Testsystem Carrier"),
+                ev("2026-01-08T10:06:00Z", "Scan", StarSystem="Testsystem Gescannt"),
+            ], mtime=datetime(2026, 1, 8, 11, 0, tzinfo=timezone.utc))
+            self.assertEqual(core.visited_systems(d, days=7, now=self.NOW),
+                             {"testsystem neu", "testsystem carrier"})
+            self.assertEqual(core.visited_systems(d, days=60, now=self.NOW),
+                             {"testsystem alt", "testsystem grenze",
+                              "testsystem neu", "testsystem carrier"})
+
+    def test_ohne_ordner(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(core.ExobioError):
+                core.visited_systems(Path(d) / "fehlt")
+
+
+class OptimizerCliTest(unittest.TestCase):
+    """Startet optimizer.py als eigenen Prozess (wie per .bat)."""
+
+    def run_cli(self, *args):
+        script = Path(__file__).resolve().parent.parent / "optimizer.py"
+        env = dict(os.environ, PYTHONIOENCODING="utf-8")
+        with tempfile.TemporaryDirectory() as d:
+            env["ED_JOURNAL_DIR"] = d
+            return subprocess.run([sys.executable, str(script), *args], cwd=d, env=env,
+                                  capture_output=True, text=True, encoding="utf-8")
+
+    def test_csv_fehlt_ohne_traceback(self):
+        p = self.run_cli("gibtsnicht.csv", "--start-coords", "0", "0", "0")
+        self.assertEqual(p.returncode, 1)
+        self.assertEqual(p.stderr, "FEHLER: CSV-Datei nicht gefunden: gibtsnicht.csv\n")
+        self.assertNotIn("Traceback", p.stderr)
+
+    def test_route_mit_koordinatendatei(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "export.csv"
+            write_csv(src, [["Testsystem A", "Testsystem A 1", 1, 0, 0],
+                            ["Testsystem B", "Testsystem B 1", 2, 0, 0]])
+            out = Path(d) / "route.csv"
+            p = self.run_cli(str(src), "--start-coords", "0", "0", "0", "--min-bodies", "1",
+                             "--out", str(out))
+            self.assertEqual(p.returncode, 0, p.stderr)
+            with open(out, encoding="utf-8", newline="") as f:
+                header = next(csv.reader(f))
+            self.assertEqual(header, ["System Name", "Bodies", "Jump Distance (LY)",
+                                      "Body Names"])
+            data = core.load_route_coords(Path(d) / "route_coords.json")
+            self.assertEqual([s["name"] for s in data["systems"]],
+                             ["Startkoordinaten", "Testsystem A", "Testsystem B"])
 
 
 class OnhandTrackerTest(unittest.TestCase):

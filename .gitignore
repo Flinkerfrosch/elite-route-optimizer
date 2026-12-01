@@ -1,6 +1,7 @@
 edsm_cache.json
 *.csv
 route*.txt
+*_coords.json
 __pycache__/
 .venv/
 venv/

@@ -19,8 +19,9 @@ import argparse
 import os
 import sys
 
-from exobio_core import (KNOWN_TARGETS, ExobioError, dist, find_current_position,
-                         find_spansh_csv, plan_route, resolve_target, save_route)
+from exobio_core import (KNOWN_TARGETS, ExobioError, coords_path_for, dist,
+                         find_current_position, find_spansh_csv, plan_route,
+                         resolve_target, save_route, visited_systems, write_route_coords)
 
 
 def print_route(route):
@@ -61,9 +62,13 @@ def run(args):
         args.start = auto_start["name"]
         print(f"Aktuelle Position (aus Journal): {args.start}")
 
+    exclude = None
+    if args.ohne_besuchte is not None:
+        exclude = visited_systems(days=args.ohne_besuchte)
+
     result = plan_route(args.csvfile, start=args.start, start_coords=args.start_coords,
                         auto_start=auto_start, min_bodies=args.min_bodies,
-                        target=target, korridor=args.korridor)
+                        target=target, korridor=args.korridor, exclude_visited=exclude)
     route = result["route"]
     if route is None:
         return
@@ -73,6 +78,12 @@ def run(args):
     if args.out:
         out = save_route(args.out, route)
         print(f"\nRoute geschrieben nach: {out}")
+        # Koordinaten fuer die Karte der GUI; route.csv selbst bleibt unveraendert
+        try:
+            write_route_coords(coords_path_for(out), route, target)
+        except OSError as e:
+            print(f"HINWEIS: Koordinatendatei nicht geschrieben ({e.strerror}).",
+                  file=sys.stderr)
 
 
 def main():
@@ -99,6 +110,9 @@ def main():
     ap.add_argument("--korridor", type=float, metavar="LY",
                     help="Korridor-Modus: max. seitlicher Abstand zur Linie in ly "
                          "(leer = alles aus dem Export behalten)")
+    ap.add_argument("--ohne-besuchte", type=int, metavar="TAGE",
+                    help="Systeme auslassen, in denen du in den letzten TAGE Tagen "
+                         "warst (aus den Elite-Journal-Dateien)")
     args = ap.parse_args()
 
     try:

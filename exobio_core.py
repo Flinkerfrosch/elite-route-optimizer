@@ -97,10 +97,44 @@ def find_current_position(base=None):
     return None
 
 
+POSITION_EVENTS = ("FSDJump", "Location", "CarrierJump")
+
+
+def visited_systems(base=None, days=7, now=None):
+    """Namen (kleingeschrieben) aller Systeme, in denen man in den letzten `days` Tagen war
+    (FSDJump/Location/CarrierJump). Gilt fuer alle Commander des Rechners.
+    now = Bezugszeitpunkt (UTC), Default jetzt."""
+    base = Path(base) if base is not None else journal_dir()
+    if not base.is_dir():
+        raise ExobioError(f"Journal-Ordner nicht gefunden: {base}")
+    if now is None:
+        now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=days)
+    visited = set()
+    for path in journal_files(base):
+        # Datei zuletzt vor dem Zeitfenster geschrieben -> kann nichts Passendes enthalten
+        if datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc) < cutoff:
+            continue
+        with open(path, encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                if '"StarSystem"' not in line:
+                    continue
+                try:
+                    ev = json.loads(line)
+                    if ev.get("event") not in POSITION_EVENTS or not ev.get("StarSystem"):
+                        continue
+                    if parse_ts(ev["timestamp"]) >= cutoff:
+                        visited.add(ev["StarSystem"].lower())
+                except (json.JSONDecodeError, KeyError, TypeError, ValueError):
+                    continue
+    return visited
+
+
 # ----------------------------
 # ROUTE: CSV
 # ----------------------------
-CACHE_FILE = "edsm_cache.json"
+# Neben den Skripten, damit CLI und GUI denselben Cache nutzen, egal von wo gestartet
+CACHE_FILE = str(Path(__file__).resolve().parent / "edsm_cache.json")
 CACHE_SAVE_INTERVAL = 25
 
 # Moegliche Header-Varianten in Spansh-Exporten
@@ -123,8 +157,16 @@ def pick_col(fieldnames, candidates):
 def unwrap_double_encoded(path, log=default_log):
     """Erkennt CSVs, bei denen jede Zeile als Ganzes gequotet wurde
     ("System Name,""Name"",...) und packt sie aus. Gibt Zeilenliste zurueck."""
-    with open(path, newline="", encoding="utf-8-sig") as f:
-        lines = f.read().splitlines()
+    name = os.path.basename(path)  # nur Dateiname ausgeben, nie den Pfad
+    try:
+        with open(path, newline="", encoding="utf-8-sig") as f:
+            lines = f.read().splitlines()
+    except FileNotFoundError:
+        raise ExobioError(f"CSV-Datei nicht gefunden: {name}") from None
+    except UnicodeDecodeError:
+        raise ExobioError(f"CSV-Datei ist keine UTF-8-Textdatei: {name}") from None
+    except OSError as e:
+        raise ExobioError(f"CSV-Datei nicht lesbar: {name} ({e.strerror})") from None
 
     if not lines:
         return lines
@@ -374,14 +416,17 @@ def total_length(route):
 
 
 def plan_route(csv_path, start=None, start_coords=None, auto_start=None, min_bodies=2,
-               target=None, korridor=None, cache=None, log=default_log):
+               target=None, korridor=None, exclude_visited=None, cache=None,
+               log=default_log):
     """Liest den Export, filtert, holt fehlende Koordinaten und berechnet die Route.
 
-    start:        Name des Startsystems (bei auto_start dessen Name)
-    start_coords: (x, y, z) direkt angegeben
-    auto_start:   Knoten aus find_current_position()
-    target:       {x,y,z} fuer den Korridor-Modus (resolve_target), sonst None
-    cache:        EDSM-Cache-dict; None = edsm_cache.json laden und speichern
+    start:           Name des Startsystems (bei auto_start dessen Name)
+    start_coords:    (x, y, z) direkt angegeben
+    auto_start:      Knoten aus find_current_position()
+    target:          {x,y,z} fuer den Korridor-Modus (resolve_target), sonst None
+    exclude_visited: Menge kleingeschriebener Systemnamen (visited_systems), die nicht
+                     angeflogen werden sollen; das Startsystem bleibt davon unberuehrt
+    cache:           EDSM-Cache-dict; None = edsm_cache.json laden und speichern
 
     Rueckgabe: dict mit "route" (Knotenliste, Index 0 = Start; None, wenn nichts uebrig
     bleibt) und "stats". Fortschrittsmeldungen gehen an log."""
@@ -396,6 +441,17 @@ def plan_route(csv_path, start=None, start_coords=None, auto_start=None, min_bod
     filtered = {n: e for n, e in systems.items() if len(e["bodies"]) >= min_bodies}
     stats["systems_filtered"] = len(filtered)
     log(f"Systeme mit >= {min_bodies} Bodies: {len(filtered)}")
+
+    if exclude_visited is not None:
+        # Startsystem behalten: es wird unten als Startpunkt aus der Liste genommen
+        start_key = (start or "").strip().lower()
+        excluded = [n for n in filtered
+                    if n.lower() in exclude_visited and n.lower() != start_key]
+        for n in excluded:
+            del filtered[n]
+        stats["excluded_visited"] = len(excluded)
+        log(f"Davon kuerzlich besucht und ausgeschlossen: {len(excluded)} "
+            f"-> uebrig: {len(filtered)}")
 
     if not filtered:
         log("Nichts uebrig nach Filter. --min-bodies senken oder Suche in Spansh anpassen.")
@@ -512,6 +568,43 @@ def save_route(path, route, log=default_log):
         write_route(out, route)
         return out
     return path
+
+
+# Koordinaten fuer die Routenkarte. route.csv bleibt unveraendert (SpanshRouter-Format),
+# die Koordinaten stehen in einer eigenen Datei daneben: route.csv -> route_coords.json
+COORDS_SUFFIX = "_coords.json"
+
+
+def coords_path_for(route_path):
+    return os.path.splitext(route_path)[0] + COORDS_SUFFIX
+
+
+def write_route_coords(path, route, target=None):
+    """Schreibt Start, optional Korridor-Ziel und x/y/z aller Routen-Systeme als JSON."""
+    data = {
+        "version": 1,
+        "target": None if target is None else {k: target[k] for k in "xyz"},
+        "systems": [{"name": n["name"], "bodies": n["bodies"],
+                     "x": n["x"], "y": n["y"], "z": n["z"]} for n in route],
+    }
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+
+
+def load_route_coords(path):
+    """Gegenstueck zu write_route_coords. None, wenn die Datei fehlt."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        raise ExobioError(f"Koordinatendatei nicht lesbar: "
+                          f"{os.path.basename(path)} ({e})") from None
+    if not isinstance(data, dict) or not isinstance(data.get("systems"), list):
+        raise ExobioError(f"Koordinatendatei hat ein unbekanntes Format: "
+                          f"{os.path.basename(path)}")
+    return data
 
 
 # ----------------------------

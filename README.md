@@ -55,6 +55,12 @@ python optimizer.py body1.csv --start "Prooe Flyi HO-W c3-116" --out route.csv
 - Optional `--min-bodies 3` — nur Systeme mit ≥ 3 Kandidaten (Standard: 2)
 - Optional `--start-coords X Y Z` — falls das Startsystem nicht in der CSV vorkommt
   und EDSM es nicht auflösen kann (Koordinaten stehen im Spiel in der Galaxy Map)
+- Optional `--ohne-besuchte TAGE` — Systeme auslassen, in denen du in den letzten TAGE Tagen
+  warst (laut Elite-Journals, alle Commander des Rechners). Die Ausgabe meldet
+  „Davon kuerzlich besucht und ausgeschlossen: N“.
+
+Neben `route.csv` entsteht `route_coords.json` (Koordinaten für die Routenkarte der
+geplanten GUI). `route.csv` selbst bleibt im gewohnten Format.
 
 **Ausgabe kontrollieren, bevor du weitermachst:**
 
@@ -113,6 +119,7 @@ python optimizer.py --ziel Colonia --korridor 300 --out route_korridor.csv
 | Symptom | Ursache | Lösung |
 |---|---|---|
 | Falsches Startsystem / Position nicht gefunden | Journal veraltet oder nicht lesbar | Systemname mit `--start "..."` angeben (sonst optional) |
+| `FEHLER: CSV-Datei nicht gefunden: …` | Dateiname/Pfad beim Aufruf vertippt | Namen prüfen oder ohne Dateinamen starten (automatische Suche) |
 | `FEHLER: Kein Spansh-Bodysuche-Export gefunden` | Keine Bodysuche-CSV in Downloads/Projektordner (Routenplaner-Exporte werden übersprungen) | Export der Spansh-**Body**-Suche herunterladen oder Datei als Argument angeben |
 | `HINWEIS: 'route.csv' ist gesperrt` | Datei noch in Excel o. ä. offen | Route steht in `route_HHMMSS.csv` — die importieren oder Excel schließen |
 | `--start` schluckt den CSV-Namen | Argumentreihenfolge: `--start body1.csv` geschrieben | CSV ist Positionsargument, `--start` bekommt den Systemnamen |
@@ -140,6 +147,7 @@ python optimizer.py --ziel Colonia --korridor 300 --out route_korridor.csv
 | `route.csv` | Berechnete Route — DAS ist die Plugin-Importdatei |
 | `route_alle.csv`, `route_korridor.csv`, `route_HHMMSS.csv` | Routen aus den Varianten bzw. Ausweichdatei |
 | `route.txt` | Namensliste für manuelles Kopieren (optional) |
+| `route_coords.json` (bzw. `<Routendatei>_coords.json`) | Koordinaten der Route für die Kartenansicht; nicht ins Plugin laden |
 | `edsm_cache.json` | Cache für EDSM-Abfragen; kann gelöscht werden, wird neu aufgebaut |
 | `onhand.py` / `onhand.bat` | Zeigt, welche Exobiologie-Proben du gerade dabei hast (siehe unten) |
 | `stats.py` / `stats.bat` | Session-Statistik: Proben/h, Sprünge, Verkäufe mit Basis/Bonus (siehe unten) |

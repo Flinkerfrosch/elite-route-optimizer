@@ -63,8 +63,12 @@ wird `edsm_cache.json` geladen und gespeichert.
 2. `load_spansh`: Header-Varianten über `pick_col` + Kandidatenlisten (`SYSTEM_COLS`, `BODY_COLS`,
    `COORD_COLS`); `unwrap_double_encoded` repariert CSVs, die Excel/Copy-Paste doppelt gequotet hat.
    Ergebnis: System → Body-Set + Koordinaten. Ohne Body-Spalte werden `row_N`-Platzhalter gezählt.
-3. Filter `--min-bodies` (Anzahl Zeilen/Bodies pro System).
-4. Koordinaten: CSV bevorzugt; EDSM nur für Lücken. `edsm_cache.json` speichert auch
+3. Filter `--min-bodies` (Anzahl Zeilen/Bodies pro System), optional `exclude_visited`
+   (`--ohne-besuchte TAGE` → `visited_systems()`: Systemnamen kleingeschrieben aus
+   FSDJump/Location/CarrierJump im Zeitfenster; das Startsystem wird nie ausgeschlossen).
+   Meldung nur, wenn die Option gesetzt ist.
+4. Koordinaten: CSV bevorzugt; EDSM nur für Lücken. `edsm_cache.json` (immer im Projektordner,
+   `CACHE_FILE` über `__file__`) speichert auch
    Fehlschläge als `null` (werden nicht erneut abgefragt); transiente Fehler werden nicht gecacht.
 5. Routing: Standard = `nearest_neighbor` + `two_opt` (Index 0 = Start bleibt fix, offener Pfad).
    Korridor-Modus (`--ziel`/`--ziel-coords`, optional `--korridor`) = `corridor_order`
@@ -72,7 +76,10 @@ wird `edsm_cache.json` geladen und gespeichert.
    Bekannte Ziele in `KNOWN_TARGETS` (Schlüssel kleingeschrieben).
 6. `write_route`: `.csv` mit Spalten `System Name`, `Bodies`, `Jump Distance (LY)`, `Body Names`
    (SpanshRouter braucht mindestens `System Name`); `.txt` = nur Namen. `save_route`: bei
-   `PermissionError` Ausweichdatei `route_HHMMSS.csv`.
+   `PermissionError` Ausweichdatei `route_HHMMSS.csv`. `route.csv` nie im Format ändern
+   (SpanshRouter); Koordinaten für die Karte schreibt `optimizer.py` per `write_route_coords`
+   nach `coords_path_for(out)` = `<Routendatei>_coords.json` (`load_route_coords` liest sie).
+   CSV-Lesefehler (fehlt, nicht lesbar) → `ExobioError` mit Dateiname, nie mit Pfad.
 
 Knoten sind dicts mit `name`, `bodies`, `body_names`, `x/y/z`; `dist()` arbeitet direkt darauf.
 
@@ -91,6 +98,6 @@ enthält den Startzeitpunkt, alphabetisch = chronologisch.
 - Sprache Deutsch. In `.py`-Dateien Kommentare und Ausgaben ohne Umlaute (`ae`, `ue`, `ss`);
   in `.md` mit Umlauten. Fehlermeldungen beginnen mit `FEHLER:`, Hinweise mit `HINWEIS:`, nach stderr.
 - Zeilenenden per `.gitattributes`: `.bat` CRLF, `.py`/`.md` LF.
-- Daten bleiben lokal und sind ignoriert: `*.csv`, `route*.txt`, `edsm_cache.json`.
+- Daten bleiben lokal und sind ignoriert: `*.csv`, `route*.txt`, `*_coords.json`, `edsm_cache.json`.
 - Commit-Nachrichten kurz und auf Deutsch. Neue Nutzerfunktionen kurz in README (Dateitabelle)
   und QUICKSTART nachziehen.
