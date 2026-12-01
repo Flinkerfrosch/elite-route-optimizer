@@ -81,7 +81,9 @@ def analyze_file(path):
                     base += item.get("Value", 0)
                     bonus += item.get("Bonus", 0)
                     entries += 1
-                sales.append((ts, entries, base, bonus))
+                # Das Spiel schreibt beim Verkauf teils zusaetzliche leere Events
+                if entries:
+                    sales.append((ts, entries, base, bonus))
 
     if first_ts is None:
         return None
