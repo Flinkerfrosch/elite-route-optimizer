@@ -4,32 +4,42 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Projekt
 
-Werkzeuge für Exobiologie in Elite Dangerous (Windows, Python 3). Drei unabhängige Skripte,
-kein Paket, kein Build, keine Tests, kein Linter. Einzige optionale Abhängigkeit: `requests`
-(nur für den EDSM-Fallback in `optimizer.py`). Eine GUI ist geplant; README wird dann überarbeitet.
+Werkzeuge für Exobiologie in Elite Dangerous (Windows, Python 3). Kein Paket, kein Build,
+kein Linter. Einzige optionale Abhängigkeit: `requests` (nur für den EDSM-Fallback).
+Eine tkinter-GUI ist in Arbeit (Plan: Phasen 1a/1b Kern, 2a–2d GUI).
 
+- `exobio_core.py`: die gesamte Logik (Route, Proben, Statistik, Journal-Lesen)
 - `optimizer.py`: Spansh-Bodysuche (CSV) → gefilterte, optimierte Route → `route.csv` für das EDMC-Plugin SpanshRouter
 - `onhand.py`: aktuell mitgeführte, unverkaufte Proben (Bestand über alle Journals)
 - `stats.py`: Session-Statistik (Proben/h, Sprünge, Verkäufe, Credits/h)
+- Die drei Skripte sind nur Kommandozeilen-Hüllen (argparse + Ausgabe) um `exobio_core`.
 - `*.bat`: Doppelklick-Starter mit festen Argumenten und `pause`; reichen `%*` durch
+- `tests/test_core.py`: `unittest`-Tests für den Kern
 
 ## Regeln
 
 - Antworte auf Deutsch.
 - Jedes Skript muss weiterhin per `.bat`-Datei per Doppelklick startbar sein.
-- Eine GUI ist geplant: Halte neue Logik in Funktionen, getrennt von `print`-Ausgaben,
-  damit eine Oberfläche sie später aufrufen kann.
+- Neue Logik gehört nach `exobio_core.py`: kein `print`, kein `sys.exit`. Fehler als
+  `ExobioError` (Oberfläche zeigt `FEHLER: <Text>`), Meldungen über den Callback `log(msg, err=False)`.
+  Skripte und GUI kümmern sich nur um Ein-/Ausgabe.
+- `exobio_core.py` nur stdlib (+ optional `requests`) und kompatibel zu **Python 3.13**
+  (die Version, die EDMC mitbringt: `python313.dll` in der EDMC-Installation), damit die Logik
+  später auch in EDMC laufen kann. `pyrightconfig.json` prüft gegen 3.13; lokal läuft evtl. ein neueres Python.
+- Tests nur mit erfundenen Daten (temporäre Ordner, CMDR `TESTCMDR`, Systeme `Testsystem …`),
+  nie echte Journals oder Namen.
 - Keine persönlichen Pfade, Windows-Benutzernamen, CMDR-Namen oder API-Keys ins Repository
   (Pfade über `Path.home()`, in Doku Platzhalter). Der Hook `.claude/hooks/check_private_data.py`
   prüft das bei `git commit`/`git push` automatisch und blockiert bei Treffern; eigene Begriffe
   stehen nur in der ignorierten `.claude/settings.local.json` unter `env.PRIVATE_DATA_TERMS`.
 - Vor jedem Commit kurz zeigen, was committet wird. Nie ohne Nachfrage pushen.
-- Nach Änderungen testen: `python optimizer.py --help`, `python onhand.py --no-pause`,
-  `python stats.py --days 7`
+- Nach Änderungen testen: `python -m unittest discover tests`, `python optimizer.py --help`,
+  `python onhand.py --no-pause`, `python stats.py --days 7`
 
 ## Prüfen / Ausführen
 
 ```powershell
+python -m unittest discover tests
 python optimizer.py --help
 python onhand.py --no-pause      # ohne --no-pause wartet es auf Enter (Doppelklick-Modus)
 python stats.py --days 7
@@ -39,9 +49,12 @@ python stats.py --days 7
 (Downloads oder Projektordner) sowie Elite-Journals. Für Tests mit anderen Journals:
 Umgebungsvariable `ED_JOURNAL_DIR` setzen (alle drei Skripte beachten sie).
 
-## Architektur `optimizer.py`
+## Architektur Route (`exobio_core.py`, aufgerufen von `optimizer.py`)
 
-Ablauf in `main()`:
+`optimizer.py` erledigt Schritt 1 und die Ausgabe (`print_route`, `save_route`);
+Schritte 2–5 stecken in `plan_route()`, das `{"route": [...] oder None, "stats": {...}}` liefert.
+`plan_route(cache=...)` nimmt einen Cache-dict entgegen (Tests ohne Datei/EDSM); ohne
+wird `edsm_cache.json` geladen und gespeichert.
 1. CSV finden (`find_spansh_csv`: neueste `*.csv`, deren Header laut `is_body_search_header`
    eine System- UND eine Body-Spalte hat; andere Spansh-Exporte wie der Routenplaner werden
    übersprungen und gezählt; Dateien `route*` werden ignoriert, damit eigene Ausgaben nie als
@@ -58,20 +71,20 @@ Ablauf in `main()`:
    (Projektion auf die Linie Start→Ziel, Sortierung nach Fortschritt `t`) + `two_opt`.
    Bekannte Ziele in `KNOWN_TARGETS` (Schlüssel kleingeschrieben).
 6. `write_route`: `.csv` mit Spalten `System Name`, `Bodies`, `Jump Distance (LY)`, `Body Names`
-   (SpanshRouter braucht mindestens `System Name`); `.txt` = nur Namen. Bei `PermissionError`
-   Ausweichdatei `route_HHMMSS.csv`.
+   (SpanshRouter braucht mindestens `System Name`); `.txt` = nur Namen. `save_route`: bei
+   `PermissionError` Ausweichdatei `route_HHMMSS.csv`.
 
 Knoten sind dicts mit `name`, `bodies`, `body_names`, `x/y/z`; `dist()` arbeitet direkt darauf.
 
-## Journal-Auswertung (`onhand.py`, `stats.py`)
+## Journal-Auswertung (`exobio_core.py`, aufgerufen von `onhand.py`, `stats.py`)
 
-Beide lesen die JSON-Lines-Journals selbst (`journal_dir()` ist bewusst in jeder Datei dupliziert,
-die Skripte sollen einzeln lauffähig bleiben). Glob `Journal.*.log`; Dateiname enthält den
-Startzeitpunkt, alphabetisch = chronologisch.
-- `onhand.py`: `ScanOrganic` mit `ScanType == "Analyse"` → Probe dazu; `SellOrganicData` entfernt
+`journal_dir()` (beachtet `ED_JOURNAL_DIR`), `read_events()`: Glob `Journal.*.log`; Dateiname
+enthält den Startzeitpunkt, alphabetisch = chronologisch.
+- `OnhandTracker.feed(ev)` verarbeitet Events einzeln (auch live nutzbar), `compute_onhand()` spielt
+  alle Journals ein: `ScanOrganic` mit `ScanType == "Analyse"` → Probe dazu; `SellOrganicData` entfernt
   die älteste passende Probe (Variante, sonst Spezies); `Died` leert alles. Getrennt pro Commander.
-- `stats.py`: eine Journal-Datei = eine Session; aktive Zeit = Summe der Event-Abstände,
-  gekappt auf `AFK_CAP_S` (600 s).
+- `collect_stats(base, days, now=None)`: eine Journal-Datei = eine Session; aktive Zeit = Summe
+  der Event-Abstände, gekappt auf `AFK_CAP_S` (600 s). `now` fixiert das Zeitfenster (Tests).
 
 ## Konventionen
 

@@ -1,0 +1,738 @@
+#!/usr/bin/env python3
+"""
+Gemeinsame Logik fuer die Exobiologie-Tools (optimizer.py, onhand.py, stats.py, spaeter die GUI).
+
+Regeln:
+- Kein print, kein sys.exit. Fehler als ExobioError, Meldungen ueber einen log-Callback
+  log(msg, err=False). Ohne Callback gehen Meldungen nach stdout bzw. stderr.
+- Nur stdlib (+ optional requests fuer den EDSM-Fallback), kompatibel zu Python 3.13
+  (die Version, die EDMC mitbringt).
+"""
+
+import csv
+import json
+import math
+import os
+import sys
+import time
+import urllib.parse
+from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+try:
+    import requests
+except ImportError:
+    requests = None  # nur noetig, wenn CSV keine Koordinaten hat
+
+
+class ExobioError(Exception):
+    """Fehler, den die Oberflaeche als 'FEHLER: <Text>' anzeigt."""
+
+
+def default_log(msg, err=False):
+    print(msg, file=sys.stderr if err else sys.stdout)
+
+
+# ----------------------------
+# JOURNAL
+# ----------------------------
+def journal_dir():
+    override = os.environ.get("ED_JOURNAL_DIR")
+    if override:
+        return Path(override)
+    return Path.home() / "Saved Games" / "Frontier Developments" / "Elite Dangerous"
+
+
+def journal_files(base):
+    """Alle Journal-Dateien. Dateiname enthaelt den Startzeitpunkt -> alphabetisch = chronologisch."""
+    return sorted(base.glob("Journal.*.log"))
+
+
+def read_events(base):
+    """Alle Events aller Journal-Dateien in zeitlicher Reihenfolge."""
+    for path in journal_files(base):
+        with open(path, encoding="utf-8", errors="ignore") as f:
+            for line in f:
+                try:
+                    yield json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+
+
+def parse_ts(s):
+    return datetime.strptime(s, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+def local_time(ts):
+    """Journal-Zeitstempel (UTC) -> Ortszeit des Rechners."""
+    return parse_ts(ts).astimezone()
+
+
+def find_current_position(base=None):
+    """Liest aktuelles System + Koordinaten aus den Elite-Journal-Dateien.
+    Location/FSDJump/CarrierJump-Events enthalten StarSystem und StarPos [x,y,z].
+    Rueckgabe: Knoten-dict oder None."""
+    base = Path(base) if base is not None else journal_dir()
+    if not base.is_dir():
+        return None
+    journals = sorted(base.glob("Journal.*.log"),
+                      key=lambda p: p.stat().st_mtime, reverse=True)
+    for jf in journals[:3]:  # neueste Datei zuerst, max. 3 zurueckschauen
+        try:
+            with open(jf, encoding="utf-8", errors="ignore") as f:
+                lines = f.readlines()
+        except OSError:
+            continue
+        for line in reversed(lines):
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if ev.get("event") in ("Location", "FSDJump", "CarrierJump") \
+                    and "StarPos" in ev and "StarSystem" in ev:
+                x, y, z = ev["StarPos"]
+                return {"name": ev["StarSystem"], "bodies": 0,
+                        "x": x, "y": y, "z": z}
+    return None
+
+
+# ----------------------------
+# ROUTE: CSV
+# ----------------------------
+CACHE_FILE = "edsm_cache.json"
+CACHE_SAVE_INTERVAL = 25
+
+# Moegliche Header-Varianten in Spansh-Exporten
+SYSTEM_COLS = ["System Name", "System", "system", "system_name"]
+BODY_COLS = ["Body Name", "Body", "Name", "body_name"]
+COORD_COLS = {
+    "x": ["X", "x", "System X", "Coord X"],
+    "y": ["Y", "y", "System Y", "Coord Y"],
+    "z": ["Z", "z", "System Z", "Coord Z"],
+}
+
+
+def pick_col(fieldnames, candidates):
+    for c in candidates:
+        if c in fieldnames:
+            return c
+    return None
+
+
+def unwrap_double_encoded(path, log=default_log):
+    """Erkennt CSVs, bei denen jede Zeile als Ganzes gequotet wurde
+    ("System Name,""Name"",...) und packt sie aus. Gibt Zeilenliste zurueck."""
+    with open(path, newline="", encoding="utf-8-sig") as f:
+        lines = f.read().splitlines()
+
+    if not lines:
+        return lines
+
+    probe = next(csv.reader([lines[0]]))
+    if len(probe) == 1 and "," in probe[0]:
+        # Ganze Zeile ist ein einziges Feld -> auspacken
+        log("HINWEIS: Doppelt kodiertes CSV erkannt, wird automatisch entpackt.", err=True)
+        return [next(csv.reader([ln]))[0] if ln else ln for ln in lines]
+
+    return lines
+
+
+def load_spansh(path, log=default_log):
+    """Liest Spansh-Export. Gibt dict system -> {"bodies": set, "coords": dict|None} zurueck."""
+    systems = defaultdict(lambda: {"bodies": set(), "coords": None})
+
+    lines = unwrap_double_encoded(path, log)
+    reader = csv.DictReader(lines)
+    fields = reader.fieldnames or []
+
+    sys_col = pick_col(fields, SYSTEM_COLS)
+    if not sys_col:
+        raise ExobioError(f"Keine System-Spalte gefunden. Header: {fields}")
+
+    body_col = pick_col(fields, BODY_COLS)
+    xcol = pick_col(fields, COORD_COLS["x"])
+    ycol = pick_col(fields, COORD_COLS["y"])
+    zcol = pick_col(fields, COORD_COLS["z"])
+    has_coords = all((xcol, ycol, zcol))
+
+    log(f"System-Spalte: '{sys_col}' | Body-Spalte: '{body_col}' | "
+        f"Koordinaten in CSV: {'ja' if has_coords else 'nein -> EDSM-Fallback'}")
+
+    for row in reader:
+        name = (row.get(sys_col) or "").strip()
+        if not name:
+            continue
+        entry = systems[name]
+        # Jede Zeile = ein Body. Falls keine Body-Spalte: Zeilen zaehlen.
+        if body_col and row.get(body_col):
+            entry["bodies"].add(row[body_col].strip())
+        else:
+            entry["bodies"].add(f"row_{len(entry['bodies'])}")
+        if has_coords and entry["coords"] is None:
+            try:
+                entry["coords"] = {
+                    "x": float(row[xcol]),
+                    "y": float(row[ycol]),
+                    "z": float(row[zcol]),
+                }
+            except (TypeError, ValueError):
+                pass
+
+    return systems
+
+
+def header_fields(line):
+    """Spaltennamen aus einer CSV-Kopfzeile, auch bei doppelt kodiertem Header."""
+    fields = next(csv.reader([line.strip()]), [])
+    if len(fields) == 1 and "," in fields[0]:
+        fields = next(csv.reader([fields[0]]), [])
+    return fields
+
+
+def is_body_search_header(line):
+    """Spansh-Bodysuche: System-Spalte UND Body-Spalte. Andere Spansh-Exporte
+    (z. B. Routenplaner/exact-plotter) haben 'System Name', aber keine Body-Spalte."""
+    fields = header_fields(line)
+    return bool(pick_col(fields, SYSTEM_COLS) and pick_col(fields, BODY_COLS))
+
+
+def find_spansh_csv():
+    """Sucht den neuesten Spansh-Bodysuche-Export im aktuellen Ordner und in Downloads.
+    Eigene route*.csv werden ignoriert.
+    Rueckgabe: (Pfad oder None, Liste uebersprungener Spansh-Exporte ohne Body-Spalte)."""
+    candidates, skipped = [], []
+    for folder in (Path.cwd(), Path.home() / "Downloads"):
+        if not folder.is_dir():
+            continue
+        for p in folder.glob("*.csv"):
+            if p.name.lower().startswith("route"):
+                continue
+            try:
+                with open(p, encoding="utf-8-sig", errors="ignore") as f:
+                    first = f.readline()
+            except OSError:
+                continue
+            if is_body_search_header(first):
+                candidates.append(p)
+            elif "System Name" in first:
+                skipped.append(p)
+    if not candidates:
+        return None, skipped
+    return max(candidates, key=lambda p: p.stat().st_mtime), skipped
+
+
+# ----------------------------
+# ROUTE: EDSM-Fallback
+# ----------------------------
+def load_cache():
+    if os.path.exists(CACHE_FILE):
+        with open(CACHE_FILE, "r") as f:
+            return json.load(f)
+    return {}
+
+
+def save_cache(cache):
+    with open(CACHE_FILE, "w") as f:
+        json.dump(cache, f, indent=2)
+
+
+def fetch_coords_edsm(name, cache, log=default_log):
+    """None-Eintraege im Cache = bekannter Fehlschlag, wird nicht erneut abgefragt."""
+    if name in cache:
+        return cache[name]
+
+    if requests is None:
+        raise ExobioError("'requests' nicht installiert, aber CSV hat keine Koordinaten.")
+
+    url = ("https://www.edsm.net/api-v1/systems"
+           f"?systemName={urllib.parse.quote(name)}&showCoordinates=1")
+    try:
+        r = requests.get(url, timeout=10)
+        if r.status_code == 429:
+            log(f"RATE LIMIT (429) bei '{name}' - warte 30s", err=True)
+            time.sleep(30)
+            return fetch_coords_edsm(name, cache, log)
+        if r.status_code != 200:
+            log(f"HTTP {r.status_code} bei '{name}'", err=True)
+            cache[name] = None
+            return None
+        data = r.json()
+        coords = data[0].get("coords") if isinstance(data, list) and data else None
+        if coords is None:
+            log(f"EDSM kennt '{name}' nicht (vermutlich unbesucht)", err=True)
+        cache[name] = coords
+        time.sleep(0.2)
+        return coords
+    except Exception as e:
+        log(f"FEHLER bei '{name}': {type(e).__name__}: {e}", err=True)
+        return None  # transiente Fehler nicht cachen
+
+
+# ----------------------------
+# ROUTE: Routing
+# ----------------------------
+def dist(a, b):
+    return math.sqrt((a["x"] - b["x"]) ** 2 +
+                     (a["y"] - b["y"]) ** 2 +
+                     (a["z"] - b["z"]) ** 2)
+
+
+def nearest_neighbor(start, nodes):
+    unvisited = nodes.copy()
+    route = [start]
+    current = start
+    while unvisited:
+        nxt = min(unvisited, key=lambda n: dist(current, n))
+        unvisited.remove(nxt)
+        route.append(nxt)
+        current = nxt
+    return route
+
+
+def two_opt(route, max_passes=10):
+    """Verbessert die NN-Route durch Segment-Umkehrungen. Start (Index 0) bleibt fix."""
+    improved = True
+    passes = 0
+    while improved and passes < max_passes:
+        improved = False
+        passes += 1
+        for i in range(1, len(route) - 2):
+            for j in range(i + 1, len(route) - 1):
+                # Kantentausch: (i-1,i)+(j,j+1) vs. (i-1,j)+(i,j+1)
+                old = dist(route[i - 1], route[i]) + dist(route[j], route[j + 1])
+                new = dist(route[i - 1], route[j]) + dist(route[i], route[j + 1])
+                if new < old - 1e-9:
+                    route[i:j + 1] = reversed(route[i:j + 1])
+                    improved = True
+    return route
+
+
+def short_body_names(system, bodies):
+    """Kuerzt Body-Namen fuers FSS: 'Sys AB-C d1-2 A 2' -> 'A 2'.
+    Platzhalter (row_N, wenn die CSV keine Body-Spalte hat) werden ignoriert."""
+    out = []
+    for b in bodies:
+        if b.startswith("row_"):
+            continue
+        if b.lower().startswith(system.lower()):
+            b = b[len(system):].strip() or b
+        out.append(b)
+    return sorted(out)
+
+
+# Bekannte Ziele fuer den Korridor-Modus (Koordinaten wie in der Galaxy Map)
+KNOWN_TARGETS = {
+    "sagittarius a*": (25.21875, -20.90625, 25899.96875),
+    "colonia": (-9530.5, -910.28125, 19808.125),
+    "beagle point": (-1111.5625, -134.21875, 65269.75),
+}
+
+
+def resolve_target(name=None, coords=None):
+    """Korridor-Ziel als {x,y,z} oder None. Unbekannter Name -> ExobioError."""
+    if coords:
+        return dict(zip("xyz", coords))
+    if name:
+        key = name.strip().lower()
+        if key not in KNOWN_TARGETS:
+            raise ExobioError(f"Ziel '{name}' unbekannt. Bekannt: "
+                              f"{', '.join(t.title() for t in KNOWN_TARGETS)}. "
+                              f"Alternative: --ziel-coords X Y Z")
+        return dict(zip("xyz", KNOWN_TARGETS[key]))
+    return None
+
+
+def corridor_order(start, target, nodes, max_offset=None):
+    """Sortiert Ziele entlang der Linie Start -> Ziel.
+    t = wie weit ein System auf der Linie vorankommt (ly ab Start),
+    offset = seitlicher Abstand zur Linie (ly).
+    Systeme hinter dem Start oder hinter dem Ziel fliegen raus,
+    mit max_offset zusaetzlich alles, was zu weit seitlich liegt."""
+    d = [target[k] - start[k] for k in "xyz"]
+    length = math.sqrt(sum(c * c for c in d))
+    if length < 1:
+        return nodes, []
+    u = [c / length for c in d]
+    kept, dropped = [], []
+    for n in nodes:
+        v = [n[k] - start[k] for k in "xyz"]
+        t = sum(a * b for a, b in zip(v, u))
+        proj = [start[k] + t * uk for k, uk in zip("xyz", u)]
+        offset = math.sqrt(sum((n[k] - pk) ** 2 for k, pk in zip("xyz", proj)))
+        n["t"], n["offset"] = t, offset
+        if t < 0 or t > length or (max_offset is not None and offset > max_offset):
+            dropped.append(n)
+        else:
+            kept.append(n)
+    kept.sort(key=lambda n: n["t"])
+    return kept, dropped
+
+
+def total_length(route):
+    return sum(dist(route[k], route[k + 1]) for k in range(len(route) - 1))
+
+
+def plan_route(csv_path, start=None, start_coords=None, auto_start=None, min_bodies=2,
+               target=None, korridor=None, cache=None, log=default_log):
+    """Liest den Export, filtert, holt fehlende Koordinaten und berechnet die Route.
+
+    start:        Name des Startsystems (bei auto_start dessen Name)
+    start_coords: (x, y, z) direkt angegeben
+    auto_start:   Knoten aus find_current_position()
+    target:       {x,y,z} fuer den Korridor-Modus (resolve_target), sonst None
+    cache:        EDSM-Cache-dict; None = edsm_cache.json laden und speichern
+
+    Rueckgabe: dict mit "route" (Knotenliste, Index 0 = Start; None, wenn nichts uebrig
+    bleibt) und "stats". Fortschrittsmeldungen gehen an log."""
+    persist = cache is None
+    stats = {}
+    result = {"route": None, "stats": stats}
+
+    systems = load_spansh(csv_path, log)
+    stats["systems_csv"] = len(systems)
+    log(f"Systeme in CSV: {len(systems)}")
+
+    filtered = {n: e for n, e in systems.items() if len(e["bodies"]) >= min_bodies}
+    stats["systems_filtered"] = len(filtered)
+    log(f"Systeme mit >= {min_bodies} Bodies: {len(filtered)}")
+
+    if not filtered:
+        log("Nichts uebrig nach Filter. --min-bodies senken oder Suche in Spansh anpassen.")
+        return result
+
+    # Koordinaten sicherstellen (CSV bevorzugt, EDSM nur fuer Luecken + Startsystem)
+    if persist:
+        cache = load_cache()
+    dirty = 0
+    nodes = []
+    skipped = []
+    for name, e in filtered.items():
+        coords = e["coords"]
+        if coords is None:
+            coords = fetch_coords_edsm(name, cache, log)
+            dirty += 1
+            if persist and dirty % CACHE_SAVE_INTERVAL == 0:
+                save_cache(cache)
+        if coords is None:
+            log(f"UEBERSPRUNGEN (keine Koordinaten): {name}", err=True)
+            skipped.append(name)
+            continue
+        nodes.append({"name": name, "bodies": len(e["bodies"]),
+                      "body_names": short_body_names(name, e["bodies"]), **coords})
+    stats["skipped"] = skipped
+
+    start_node = None
+    # Nur --start-coords ohne --start: Startpunkt hat keinen Systemnamen
+    start_name = (start or "Startkoordinaten").strip()
+    for n in nodes:
+        if n["name"].lower() == start_name.lower():
+            start_node = n
+            nodes.remove(n)
+            break
+    if start_node is None and start_coords:
+        x, y, z = start_coords
+        start_node = {"name": start_name, "bodies": 0, "x": x, "y": y, "z": z}
+    if start_node is None and auto_start is not None:
+        start_node = auto_start
+    if start_node is None:
+        c = fetch_coords_edsm(start_name, cache, log)
+        if c is None:
+            if persist:
+                save_cache(cache)
+            raise ExobioError(f"Startsystem '{start_name}' nicht aufloesbar. "
+                              f"Alternative: --start-coords X Y Z (Werte aus der Galaxy Map).")
+        start_node = {"name": start_name, "bodies": 0, **c}
+
+    if persist:
+        save_cache(cache)
+
+    if len(nodes) < 1:
+        log("Keine Zielsysteme mit Koordinaten.")
+        return result
+
+    if target is not None:
+        kept, dropped = corridor_order(start_node, target, nodes, korridor)
+        line = dist(start_node, target)
+        stats.update(corridor_length=line, kept=len(kept), dropped=len(dropped))
+        log(f"\nKorridor-Modus: Linie {line:.0f} ly lang | "
+            f"{len(kept)} Ziele auf dem Weg, {len(dropped)} aussortiert "
+            f"(hinter Start/Ziel" + (f" oder > {korridor:.0f} ly seitlich)"
+                                      if korridor is not None else ")"))
+        if not kept:
+            log("Keine Ziele entlang der Linie. Export oder --korridor pruefen.")
+            return result
+        route = [start_node] + kept
+        nn_len = total_length(route)
+        route = two_opt(route)
+        opt_len = total_length(route)
+        log(f"Sortiert entlang der Linie: {nn_len:.1f} ly | nach 2-opt: "
+            f"{opt_len:.1f} ly ({(1 - opt_len / nn_len) * 100:.1f}% gespart)")
+    else:
+        log(f"\nRoute wird berechnet ({len(nodes)} Ziele)...")
+        route = nearest_neighbor(start_node, nodes)
+        nn_len = total_length(route)
+        route = two_opt(route)
+        opt_len = total_length(route)
+        log(f"\nNearest Neighbor: {nn_len:.1f} ly | nach 2-opt: {opt_len:.1f} ly "
+            f"({(1 - opt_len / nn_len) * 100:.1f}% gespart)")
+
+    stats.update(initial_length=nn_len, length=opt_len)
+    result["route"] = route
+    return result
+
+
+def write_route(path, route):
+    if path.lower().endswith(".csv"):
+        # Format kompatibel zum EDMC-Plugin 'Spansh Router':
+        # erwartet mindestens eine Spalte 'System Name'
+        with open(path, "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            w.writerow(["System Name", "Bodies", "Jump Distance (LY)", "Body Names"])
+            for i, n in enumerate(route):
+                jump = round(dist(route[i - 1], n), 2) if i > 0 else 0
+                w.writerow([n["name"], n["bodies"], jump,
+                            ", ".join(n.get("body_names", []))])
+    else:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("\n".join(n["name"] for n in route) + "\n")
+
+
+def save_route(path, route, log=default_log):
+    """write_route mit Ausweichdatei, falls die Datei gesperrt ist.
+    Rueckgabe: tatsaechlich geschriebener Pfad."""
+    try:
+        write_route(path, route)
+    except PermissionError:
+        # Datei ist gesperrt, meistens weil sie noch in Excel o.ae. offen ist
+        stem, ext = os.path.splitext(path)
+        out = f"{stem}_{time.strftime('%H%M%S')}{ext}"
+        log(f"\nHINWEIS: '{path}' ist gesperrt (noch in Excel oder einem "
+            f"anderen Programm offen?). Schreibe stattdessen nach '{out}'.", err=True)
+        write_route(out, route)
+        return out
+    return path
+
+
+# ----------------------------
+# PROBEN AN BORD
+# ----------------------------
+def short_variant(ev):
+    """'Stratum Tectonicas - Green' -> 'Green'."""
+    v = ev.get("Variant_Localised") or ""
+    return v.rsplit(" - ", 1)[-1] if " - " in v else v
+
+
+class OnhandTracker:
+    """Fuehrt pro Commander die fertig analysierten, unverkauften Proben.
+    Events werden einzeln mit feed() eingespielt (auch live moeglich).
+    - ScanOrganic mit ScanType "Analyse" -> Probe fertig, kommt dazu
+    - SellOrganicData                    -> aelteste passende Probe faellt raus
+    - Died                               -> alles weg"""
+
+    def __init__(self):
+        self.held = defaultdict(list)     # Commander -> Liste fertiger, unverkaufter Proben
+        self.partial = {}                 # Commander -> angefangene Probe oder None
+        self.system_names = {}            # SystemAddress -> Systemname
+        self.body_names = {}              # (SystemAddress, BodyID) -> Koerpername
+        self.cmdr = "?"
+        self.last_ts = None
+
+    def feed(self, ev):
+        etype = ev.get("event")
+        self.last_ts = ev.get("timestamp", self.last_ts)
+
+        if etype == "Commander":
+            self.cmdr = ev.get("Name", "?")
+
+        elif etype in ("FSDJump", "Location", "CarrierJump") and "SystemAddress" in ev:
+            self.system_names[ev["SystemAddress"]] = ev.get("StarSystem")
+
+        elif etype in ("ApproachBody", "Touchdown", "Scan") and "BodyID" in ev:
+            name = ev.get("Body") or ev.get("BodyName")
+            if name:
+                self.body_names[(ev.get("SystemAddress"), ev["BodyID"])] = name
+
+        elif etype == "ScanOrganic":
+            sample = {
+                "ts": ev["timestamp"],
+                "species": ev.get("Species", ""),
+                "species_name": ev.get("Species_Localised") or ev.get("Species", "?"),
+                "variant": ev.get("Variant", ""),
+                "variant_name": short_variant(ev),
+                "where": (ev.get("SystemAddress"), ev.get("Body")),
+                "step": ev.get("ScanType"),
+            }
+            if ev.get("ScanType") == "Analyse":
+                self.held[self.cmdr].append(sample)
+                self.partial[self.cmdr] = None
+            else:
+                self.partial[self.cmdr] = sample
+
+        elif etype == "SellOrganicData":
+            for sold in ev.get("BioData", []):
+                lst = self.held[self.cmdr]
+                # aelteste passende Probe entfernen (Variante, sonst Spezies)
+                for i, s in enumerate(lst):
+                    if (sold.get("Variant") and s["variant"] == sold["Variant"]) or \
+                       (not sold.get("Variant") and s["species"] == sold.get("Species")):
+                        del lst[i]
+                        break
+
+        elif etype == "Died":
+            self.held[self.cmdr] = []
+            self.partial[self.cmdr] = None
+
+    def where(self, s):
+        """Lesbarer Ort einer Probe: Koerpername oder 'System (Body N)'."""
+        sysaddr, body_id = s["where"]
+        return (self.body_names.get(s["where"])
+                or f"{self.system_names.get(sysaddr, sysaddr)} (Body {body_id})")
+
+    def samples(self, cmdr=None):
+        """Fertige Proben des (aktuellen) Commanders, aelteste zuerst."""
+        return list(self.held.get(self.cmdr if cmdr is None else cmdr, []))
+
+    def partial_sample(self, cmdr=None):
+        """Angefangene Probe (Log/Sample) des (aktuellen) Commanders oder None."""
+        return self.partial.get(self.cmdr if cmdr is None else cmdr)
+
+    def counts(self, cmdr=None):
+        """[((Spezies, Variante), Anzahl), ...] meiste zuerst, dann alphabetisch."""
+        c = Counter((s["species_name"], s["variant_name"]) for s in self.samples(cmdr))
+        return sorted(c.items(), key=lambda x: (-x[1], x[0]))
+
+
+SCAN_STAGE = {"Log": "1/3", "Sample": "2/3"}
+
+
+def compute_onhand(base=None):
+    """Spielt alle Journals ein. Rueckgabe: OnhandTracker."""
+    base = Path(base) if base is not None else journal_dir()
+    if not base.is_dir():
+        raise ExobioError(f"Journal-Ordner nicht gefunden: {base}")
+    tracker = OnhandTracker()
+    for ev in read_events(base):
+        tracker.feed(ev)
+    return tracker
+
+
+# ----------------------------
+# STATISTIK
+# ----------------------------
+AFK_CAP_S = 600  # Luecken ueber 10 min gelten als AFK und zaehlen nur 10 min
+
+
+def fmt_cr(n):
+    return f"{n:,}".replace(",", ".") + " Cr"
+
+
+def analyze_file(path):
+    """Wertet eine Journal-Datei (= eine Session) aus."""
+    first_ts = last_ts = None
+    timestamps = []
+    jumps = 0
+    distance = 0.0
+    completed = Counter()   # Spezies -> Anzahl abgeschlossener Proben
+    systems_scanned = set()
+    sales = []              # Liste von (timestamp, entries, base, bonus)
+
+    with open(path, encoding="utf-8", errors="ignore") as f:
+        for line in f:
+            try:
+                ev = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            ts = ev.get("timestamp")
+            if ts:
+                if first_ts is None:
+                    first_ts = ts
+                last_ts = ts
+                try:
+                    timestamps.append(parse_ts(ts))
+                except ValueError:
+                    pass
+
+            etype = ev.get("event")
+            if etype == "FSDJump":
+                jumps += 1
+                distance += ev.get("JumpDist", 0.0)
+            elif etype == "ScanOrganic" and ev.get("ScanType") == "Analyse":
+                species = ev.get("Species_Localised") or ev.get("Species", "?")
+                completed[species] += 1
+                if "SystemAddress" in ev:
+                    systems_scanned.add(ev["SystemAddress"])
+            elif etype == "SellOrganicData":
+                base = bonus = 0
+                entries = 0
+                for item in ev.get("BioData", []):
+                    base += item.get("Value", 0)
+                    bonus += item.get("Bonus", 0)
+                    entries += 1
+                # Das Spiel schreibt beim Verkauf teils zusaetzliche leere Events
+                if entries:
+                    sales.append((ts, entries, base, bonus))
+
+    if first_ts is None:
+        return None
+
+    # Aktive Zeit: Event-Abstaende summieren, Luecken > afk_cap werden gekappt.
+    # AFK-Phasen (kaum Events) fallen so weitgehend raus.
+    active_s = 0.0
+    for a, b in zip(timestamps, timestamps[1:]):
+        gap = (b - a).total_seconds()
+        if gap > 0:
+            active_s += min(gap, AFK_CAP_S)
+
+    return {
+        "start": parse_ts(first_ts),
+        "end": parse_ts(last_ts),
+        "active_h": active_s / 3600,
+        "jumps": jumps,
+        "distance": distance,
+        "completed": completed,
+        "systems": len(systems_scanned),
+        "sales": sales,
+    }
+
+
+def collect_stats(base=None, days=7, now=None):
+    """Sessions (Journal-Dateien) der letzten `days` Tage mit Aktivitaet plus Summen.
+    Jede Session ist ein analyze_file-dict mit zusaetzlich span_h, hours (aktive Zeit,
+    mind. 0.01 h) und n_samples. now = Bezugszeitpunkt (UTC), Default jetzt."""
+    base = Path(base) if base is not None else journal_dir()
+    if not base.is_dir():
+        raise ExobioError(f"Journal-Verzeichnis nicht gefunden: {base}")
+
+    if now is None:
+        now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=days)
+    files = sorted(base.glob("Journal.*.log"), key=lambda p: p.stat().st_mtime)
+
+    sessions = []
+    totals = {"samples": Counter(), "active_h": 0.0, "jumps": 0, "distance": 0.0,
+              "base": 0, "bonus": 0, "entries": 0}
+
+    for jf in files:
+        if datetime.fromtimestamp(jf.stat().st_mtime, tz=timezone.utc) < cutoff:
+            continue
+        s = analyze_file(jf)
+        if s is None or (not s["completed"] and not s["sales"] and s["jumps"] == 0):
+            continue
+
+        s["span_h"] = max((s["end"] - s["start"]).total_seconds() / 3600, 0.01)
+        s["hours"] = max(s["active_h"], 0.01)
+        s["n_samples"] = sum(s["completed"].values())
+        sessions.append(s)
+
+        totals["samples"] += s["completed"]
+        totals["active_h"] += s["hours"]
+        totals["jumps"] += s["jumps"]
+        totals["distance"] += s["distance"]
+        for _, entries, b, bo in s["sales"]:
+            totals["entries"] += entries
+            totals["base"] += b
+            totals["bonus"] += bo
+
+    totals["n_samples"] = sum(totals["samples"].values())
+    return {"sessions": sessions, "totals": totals}

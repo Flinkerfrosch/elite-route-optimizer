@@ -1,0 +1,6 @@
+{
+  "pythonVersion": "3.13",
+  "include": ["*.py", "tests"],
+  "extraPaths": ["."],
+  "reportMissingModuleSource": "none"
+}

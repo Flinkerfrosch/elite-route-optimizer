@@ -129,6 +129,9 @@ python optimizer.py --ziel Colonia --korridor 300 --out route_korridor.csv
 | Datei | Zweck |
 |---|---|
 | `optimizer.py` | Das Skript (Filter + Routing + Export) |
+| `exobio_core.py` | Gemeinsame Logik aller Skripte (und der geplanten GUI); muss neben den Skripten liegen |
+| `tests/` | Automatische Tests mit erfundenen Daten: `python -m unittest discover tests` |
+| `pyrightconfig.json` | Prüft den Code gegen Python 3.13 (die Version, die EDMC mitbringt) |
 | `route.bat` | Doppelklick: Vollautomatik → `route.csv` |
 | `route_alle.bat` | Wie `route.bat`, auch Systeme mit 1 Kandidaten → `route_alle.csv` |
 | `route_korridor.bat` | Korridor-Modus Richtung Sagittarius A* → `route_korridor.csv` |

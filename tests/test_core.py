@@ -1,0 +1,356 @@
+"""Tests fuer exobio_core. Start: python -m unittest discover tests
+
+Alle Daten sind erfunden und entstehen in temporaeren Ordnern
+(keine echten Journals, Commander- oder Systemnamen)."""
+
+import csv
+import json
+import os
+import sys
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import exobio_core as core  # noqa: E402
+
+
+def write_csv(path, rows, header=("System Name", "Name", "X", "Y", "Z")):
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.writer(f)
+        w.writerow(header)
+        w.writerows(rows)
+
+
+def ev(ts, event, **fields):
+    return {"timestamp": ts, "event": event, **fields}
+
+
+def write_journal(folder, name, events, mtime=None):
+    path = Path(folder) / name
+    with open(path, "w", encoding="utf-8") as f:
+        for e in events:
+            f.write(json.dumps(e) + "\n")
+    if mtime is not None:
+        ts = mtime.timestamp()
+        os.utime(path, (ts, ts))
+    return path
+
+
+class Log:
+    """Sammelt log-Meldungen statt sie auszugeben."""
+
+    def __init__(self):
+        self.out, self.err = [], []
+
+    def __call__(self, msg, err=False):
+        (self.err if err else self.out).append(msg)
+
+
+class PlanRouteTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        self.csv = self.dir / "export.csv"
+        # Testsystem A: 2 Bodies, B: 1 Body, C: 3 Bodies, D: 2 Bodies
+        write_csv(self.csv, [
+            ["Testsystem A", "Testsystem A 1", 10, 0, 0],
+            ["Testsystem A", "Testsystem A 2", 10, 0, 0],
+            ["Testsystem B", "Testsystem B 1", 20, 0, 0],
+            ["Testsystem C", "Testsystem C 1", 30, 0, 5],
+            ["Testsystem C", "Testsystem C 2", 30, 0, 5],
+            ["Testsystem C", "Testsystem C 3 a", 30, 0, 5],
+            ["Testsystem D", "Testsystem D 1", 5, 0, 40],
+            ["Testsystem D", "Testsystem D 2", 5, 0, 40],
+        ])
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def plan(self, path=None, **kw):
+        kw.setdefault("start_coords", (0, 0, 0))
+        kw.setdefault("cache", {})
+        log = Log()
+        return core.plan_route(path or self.csv, log=log, **kw), log
+
+    def names(self, route):
+        return [n["name"] for n in route]
+
+    def test_min_bodies_filter_und_start_fix(self):
+        res, _ = self.plan(min_bodies=2)
+        route = res["route"]
+        self.assertEqual(route[0]["name"], "Startkoordinaten")
+        self.assertEqual(sorted(self.names(route[1:])),
+                         ["Testsystem A", "Testsystem C", "Testsystem D"])
+        self.assertEqual(res["stats"]["systems_csv"], 4)
+        self.assertEqual(res["stats"]["systems_filtered"], 3)
+
+    def test_min_bodies_1_nimmt_alle(self):
+        res, _ = self.plan(min_bodies=1)
+        self.assertEqual(len(res["route"]), 5)
+
+    def test_two_opt_nicht_laenger_als_nearest_neighbor(self):
+        res, _ = self.plan(min_bodies=1)
+        st = res["stats"]
+        self.assertLessEqual(st["length"], st["initial_length"] + 1e-9)
+        self.assertAlmostEqual(st["length"], core.total_length(res["route"]))
+
+    def test_body_namen_gekuerzt(self):
+        res, _ = self.plan(min_bodies=3)
+        c = res["route"][1]
+        self.assertEqual(c["name"], "Testsystem C")
+        self.assertEqual(c["bodies"], 3)
+        self.assertEqual(c["body_names"], ["1", "2", "3 a"])
+
+    def test_start_per_name_aus_csv(self):
+        res, _ = self.plan(min_bodies=1, start="testsystem b", start_coords=None)
+        route = res["route"]
+        self.assertEqual(route[0]["name"], "Testsystem B")
+        self.assertEqual(self.names(route).count("Testsystem B"), 1)
+
+    def test_auto_start(self):
+        auto = {"name": "Testsystem Start", "bodies": 0, "x": 0, "y": 0, "z": 100}
+        res, _ = self.plan(start="Testsystem Start", start_coords=None, auto_start=auto)
+        self.assertIs(res["route"][0], auto)
+
+    def test_korridor(self):
+        write_csv(self.csv, [
+            ["Testsystem Weit", "Testsystem Weit 1", 0, 0, 900],
+            ["Testsystem Nah", "Testsystem Nah 1", 10, 0, 100],
+            ["Testsystem Hinten", "Testsystem Hinten 1", 0, 0, -100],
+            ["Testsystem Dahinter", "Testsystem Dahinter 1", 0, 0, 1200],
+            ["Testsystem Seitlich", "Testsystem Seitlich 1", 400, 0, 500],
+        ])
+        target = {"x": 0, "y": 0, "z": 1000}
+        res, _ = self.plan(min_bodies=1, target=target, korridor=300)
+        self.assertEqual(self.names(res["route"]),
+                         ["Startkoordinaten", "Testsystem Nah", "Testsystem Weit"])
+        self.assertEqual(res["stats"]["kept"], 2)
+        self.assertEqual(res["stats"]["dropped"], 3)
+
+        res, _ = self.plan(min_bodies=1, target=target)  # ohne seitliche Grenze
+        self.assertIn("Testsystem Seitlich", self.names(res["route"]))
+        self.assertNotIn("Testsystem Hinten", self.names(res["route"]))
+
+    def test_doppelt_kodiertes_csv(self):
+        double = self.dir / "double.csv"
+        lines = self.csv.read_text(encoding="utf-8").splitlines()
+        with open(double, "w", newline="", encoding="utf-8") as f:
+            w = csv.writer(f)
+            for ln in lines:
+                w.writerow([ln])
+        res_d, log = self.plan(double, min_bodies=1)
+        res_n, _ = self.plan(min_bodies=1)
+        self.assertTrue(any("Doppelt kodiertes CSV" in m for m in log.err))
+        self.assertEqual(self.names(res_d["route"]), self.names(res_n["route"]))
+
+    def test_ohne_system_spalte(self):
+        bad = self.dir / "bad.csv"
+        write_csv(bad, [[1, 2]], header=("Foo", "Bar"))
+        with self.assertRaises(core.ExobioError):
+            self.plan(bad)
+
+    def test_nichts_uebrig(self):
+        res, log = self.plan(min_bodies=99)
+        self.assertIsNone(res["route"])
+        self.assertTrue(any("Nichts uebrig" in m for m in log.out))
+
+    def test_koordinaten_aus_cache_und_bekannte_fehlschlaege(self):
+        nocoord = self.dir / "nocoord.csv"
+        write_csv(nocoord, [["Testsystem Cache", "Testsystem Cache 1"],
+                            ["Testsystem Unbekannt", "Testsystem Unbekannt 1"]],
+                  header=("System Name", "Name"))
+        cache = {"Testsystem Cache": {"x": 1, "y": 2, "z": 3},
+                 "Testsystem Unbekannt": None}
+        res, log = self.plan(nocoord, min_bodies=1, cache=cache)
+        self.assertEqual(self.names(res["route"]), ["Startkoordinaten", "Testsystem Cache"])
+        self.assertEqual(res["stats"]["skipped"], ["Testsystem Unbekannt"])
+        self.assertTrue(any("UEBERSPRUNGEN" in m for m in log.err))
+
+    def test_resolve_target(self):
+        self.assertEqual(core.resolve_target("COLONIA"),
+                         dict(zip("xyz", core.KNOWN_TARGETS["colonia"])))
+        self.assertEqual(core.resolve_target(None, [1, 2, 3]), {"x": 1, "y": 2, "z": 3})
+        self.assertIsNone(core.resolve_target())
+        with self.assertRaises(core.ExobioError):
+            core.resolve_target("Nirgendwo")
+
+    def test_write_route_csv(self):
+        res, _ = self.plan(min_bodies=1)
+        out = self.dir / "route.csv"
+        core.write_route(str(out), res["route"])
+        with open(out, encoding="utf-8", newline="") as f:
+            rows = list(csv.DictReader(f))
+        self.assertEqual([r["System Name"] for r in rows], self.names(res["route"]))
+        self.assertEqual(rows[0]["Jump Distance (LY)"], "0")
+
+
+class OnhandTrackerTest(unittest.TestCase):
+    def setUp(self):
+        self.t = core.OnhandTracker()
+        self.t.feed(ev("2026-01-01T10:00:00Z", "Commander", Name="TESTCMDR"))
+        self.t.feed(ev("2026-01-01T10:00:01Z", "FSDJump", StarSystem="Testsystem A",
+                       SystemAddress=1))
+
+    def scan(self, ts, step, species="$Spec_A;", variant="$Var_A1;", name="Testart A",
+             vname="Testart A - Gruen", body=3):
+        self.t.feed(ev(ts, "ScanOrganic", ScanType=step, Species=species,
+                       Species_Localised=name, Variant=variant, Variant_Localised=vname,
+                       SystemAddress=1, Body=body))
+
+    def test_analyse_und_angefangen(self):
+        self.scan("2026-01-01T10:01:00Z", "Log")
+        self.assertEqual(self.t.partial_sample()["step"], "Log")
+        self.assertEqual(self.t.samples(), [])
+        self.scan("2026-01-01T10:02:00Z", "Sample")
+        self.scan("2026-01-01T10:03:00Z", "Analyse")
+        self.assertIsNone(self.t.partial_sample())
+        s = self.t.samples()
+        self.assertEqual(len(s), 1)
+        self.assertEqual(s[0]["variant_name"], "Gruen")
+        self.assertEqual(self.t.where(s[0]), "Testsystem A (Body 3)")
+        self.assertEqual(self.t.last_ts, "2026-01-01T10:03:00Z")
+
+    def test_koerpername(self):
+        self.t.feed(ev("2026-01-01T10:00:30Z", "Touchdown", Body="Testsystem A 3",
+                       BodyID=3, SystemAddress=1))
+        self.scan("2026-01-01T10:03:00Z", "Analyse")
+        self.assertEqual(self.t.where(self.t.samples()[0]), "Testsystem A 3")
+
+    def test_verkauf_entfernt_aelteste_passende(self):
+        self.scan("2026-01-01T10:01:00Z", "Analyse")
+        self.scan("2026-01-01T10:02:00Z", "Analyse", variant="$Var_A2;",
+                  vname="Testart A - Blau")
+        self.scan("2026-01-01T10:03:00Z", "Analyse")
+        self.t.feed(ev("2026-01-01T11:00:00Z", "SellOrganicData",
+                       BioData=[{"Species": "$Spec_A;", "Variant": "$Var_A1;",
+                                 "Value": 1000, "Bonus": 0}]))
+        rest = self.t.samples()
+        self.assertEqual([s["ts"] for s in rest],
+                         ["2026-01-01T10:02:00Z", "2026-01-01T10:03:00Z"])
+
+    def test_verkauf_ohne_variante_per_spezies(self):
+        self.scan("2026-01-01T10:01:00Z", "Analyse")
+        self.scan("2026-01-01T10:02:00Z", "Analyse", species="$Spec_B;",
+                  variant="$Var_B1;", name="Testart B", vname="Testart B - Rot")
+        self.t.feed(ev("2026-01-01T11:00:00Z", "SellOrganicData",
+                       BioData=[{"Species": "$Spec_B;", "Value": 1, "Bonus": 0}]))
+        self.assertEqual([s["species"] for s in self.t.samples()], ["$Spec_A;"])
+
+    def test_tod_leert_alles(self):
+        self.scan("2026-01-01T10:01:00Z", "Analyse")
+        self.scan("2026-01-01T10:02:00Z", "Log")
+        self.t.feed(ev("2026-01-01T10:05:00Z", "Died"))
+        self.assertEqual(self.t.samples(), [])
+        self.assertIsNone(self.t.partial_sample())
+
+    def test_commander_getrennt(self):
+        self.scan("2026-01-01T10:01:00Z", "Analyse")
+        self.t.feed(ev("2026-01-02T10:00:00Z", "Commander", Name="TESTCMDR2"))
+        self.assertEqual(self.t.cmdr, "TESTCMDR2")
+        self.assertEqual(self.t.samples(), [])
+        self.t.feed(ev("2026-01-02T10:05:00Z", "Died"))
+        self.assertEqual(len(self.t.samples("TESTCMDR")), 1)
+
+    def test_counts_sortierung(self):
+        self.scan("2026-01-01T10:01:00Z", "Analyse", name="Testart Z")
+        self.scan("2026-01-01T10:02:00Z", "Analyse", name="Testart B")
+        self.scan("2026-01-01T10:03:00Z", "Analyse", name="Testart B")
+        self.scan("2026-01-01T10:04:00Z", "Analyse", name="Testart A")
+        self.assertEqual(self.t.counts(), [(("Testart B", "Gruen"), 2),
+                                           (("Testart A", "Gruen"), 1),
+                                           (("Testart Z", "Gruen"), 1)])
+
+    def test_compute_onhand_aus_dateien(self):
+        with tempfile.TemporaryDirectory() as d:
+            write_journal(d, "Journal.2026-01-01T100000.01.log", [
+                ev("2026-01-01T10:00:00Z", "Commander", Name="TESTCMDR"),
+                ev("2026-01-01T10:01:00Z", "ScanOrganic", ScanType="Analyse",
+                   Species="$Spec_A;", Variant="$Var_A1;", SystemAddress=1, Body=2),
+            ])
+            with open(Path(d) / "Journal.2026-01-02T100000.01.log", "w",
+                      encoding="utf-8") as f:
+                f.write("kein json\n")
+                f.write(json.dumps(ev("2026-01-02T10:00:00Z", "ScanOrganic",
+                                      ScanType="Analyse", Species="$Spec_B;",
+                                      SystemAddress=1, Body=2)) + "\n")
+            t = core.compute_onhand(d)
+            self.assertEqual([s["species"] for s in t.samples()], ["$Spec_A;", "$Spec_B;"])
+
+    def test_compute_onhand_ohne_ordner(self):
+        with tempfile.TemporaryDirectory() as d:
+            with self.assertRaises(core.ExobioError):
+                core.compute_onhand(Path(d) / "fehlt")
+
+
+class CollectStatsTest(unittest.TestCase):
+    NOW = datetime(2026, 1, 10, 12, 0, 0, tzinfo=timezone.utc)
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        d = self.tmp.name
+        # Session 1 (2 Tage alt): 3 Events, eine Luecke von 30 min -> auf 10 min gekappt
+        write_journal(d, "Journal.2026-01-08T100000.01.log", [
+            ev("2026-01-08T10:00:00Z", "FSDJump", JumpDist=10.5, SystemAddress=1),
+            ev("2026-01-08T10:05:00Z", "ScanOrganic", ScanType="Analyse",
+               Species_Localised="Testart A", SystemAddress=1),
+            ev("2026-01-08T10:35:00Z", "ScanOrganic", ScanType="Analyse",
+               Species_Localised="Testart A", SystemAddress=2),
+            ev("2026-01-08T10:40:00Z", "SellOrganicData", BioData=[]),
+        ], mtime=datetime(2026, 1, 8, 11, 0, tzinfo=timezone.utc))
+        # Session 2 (1 Tag alt): Verkauf
+        write_journal(d, "Journal.2026-01-09T100000.01.log", [
+            ev("2026-01-09T10:00:00Z", "FSDJump", JumpDist=20.0),
+            ev("2026-01-09T10:06:00Z", "SellOrganicData", BioData=[
+                {"Species": "$Spec_A;", "Value": 1000, "Bonus": 4000},
+                {"Species": "$Spec_A;", "Value": 500, "Bonus": 0}]),
+        ], mtime=datetime(2026, 1, 9, 11, 0, tzinfo=timezone.utc))
+        # Session ohne Aktivitaet (wird ausgeblendet)
+        write_journal(d, "Journal.2026-01-09T200000.01.log", [
+            ev("2026-01-09T20:00:00Z", "Music"),
+        ], mtime=datetime(2026, 1, 9, 21, 0, tzinfo=timezone.utc))
+        # Session 20 Tage alt
+        write_journal(d, "Journal.2025-12-21T100000.01.log", [
+            ev("2025-12-21T10:00:00Z", "FSDJump", JumpDist=50.0),
+        ], mtime=datetime(2025, 12, 21, 11, 0, tzinfo=timezone.utc))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_sessions_und_summen(self):
+        r = core.collect_stats(self.tmp.name, days=7, now=self.NOW)
+        s1, s2 = r["sessions"]
+        self.assertEqual(s1["jumps"], 1)
+        self.assertAlmostEqual(s1["distance"], 10.5)
+        self.assertEqual(s1["n_samples"], 2)
+        self.assertEqual(s1["systems"], 2)
+        # 5 min + 10 min (gekappt) + 5 min = 20 min
+        self.assertAlmostEqual(s1["hours"], 20 / 60)
+        self.assertAlmostEqual(s1["span_h"], 40 / 60)
+        self.assertEqual(s1["sales"], [])  # leeres Verkaufs-Event ignoriert
+        self.assertEqual(s2["sales"], [("2026-01-09T10:06:00Z", 2, 1500, 4000)])
+
+        t = r["totals"]
+        self.assertEqual(t["jumps"], 2)
+        self.assertAlmostEqual(t["distance"], 30.5)
+        self.assertEqual(t["n_samples"], 2)
+        self.assertEqual((t["entries"], t["base"], t["bonus"]), (2, 1500, 4000))
+        self.assertAlmostEqual(t["active_h"], 20 / 60 + 6 / 60)
+
+    def test_zeitraum(self):
+        r = core.collect_stats(self.tmp.name, days=30, now=self.NOW)
+        self.assertEqual(len(r["sessions"]), 3)
+        # Grenze 08.01. 12:00: Session 1 (Datei bis 08.01. 11:00) faellt raus
+        r = core.collect_stats(self.tmp.name, days=2, now=self.NOW)
+        self.assertEqual([s["jumps"] for s in r["sessions"]], [1])
+        self.assertAlmostEqual(r["sessions"][0]["distance"], 20.0)
+
+    def test_ohne_ordner(self):
+        with self.assertRaises(core.ExobioError):
+            core.collect_stats(Path(self.tmp.name) / "fehlt", now=self.NOW)
+
+
+if __name__ == "__main__":
+    unittest.main()
