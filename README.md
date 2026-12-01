@@ -138,7 +138,7 @@ python optimizer.py --ziel Colonia --korridor 300 --out route_korridor.csv
 | `route.txt` | Namensliste für manuelles Kopieren (optional) |
 | `edsm_cache.json` | Cache für EDSM-Abfragen; kann gelöscht werden, wird neu aufgebaut |
 | `onhand.py` / `onhand.bat` | Zeigt, welche Exobiologie-Proben du gerade dabei hast (siehe unten) |
-| `stats.py` | Session-Statistik: Proben/h, Sprünge, Verkäufe mit Basis/Bonus |
+| `stats.py` / `stats.bat` | Session-Statistik: Proben/h, Sprünge, Verkäufe mit Basis/Bonus (siehe unten) |
 
 ## Proben-Übersicht: `onhand.py`
 
@@ -152,6 +152,14 @@ Liest alle Journals: Analyse = dazu, Verkauf bei Vista Genomics = weg, Tod = all
 
 Hinweis: Andere `.py`-Dateien (z. B. `stats.py`) schließen sich bei Doppelklick sofort
 wieder — die im Terminal starten oder per `.bat`.
+
+## Session-Statistik: `stats.py`
+
+**Doppelklick auf `stats.bat`** oder im Terminal `python stats.py`. Wertet die Journals
+der letzten 7 Tage aus, pro Session: aktive Zeit (Lücken > 10 min zählen als AFK),
+Sprünge, Distanz, abgeschlossene Proben pro Art, Proben/h, Verkäufe mit Basis/Bonus;
+am Ende eine Summe mit Credits/h. Anderer Zeitraum: `--days 30`
+(auch `stats.bat --days 30`).
 
 ## Grenzen des Tools
 

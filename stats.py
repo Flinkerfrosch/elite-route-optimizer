@@ -118,7 +118,7 @@ def main():
         sys.exit(1)
 
     cutoff = datetime.now(timezone.utc) - timedelta(days=args.days)
-    files = sorted(base.glob("Journal*.log"), key=lambda p: p.stat().st_mtime)
+    files = sorted(base.glob("Journal.*.log"), key=lambda p: p.stat().st_mtime)
 
     total_samples = Counter()
     total_active_h = 0.0

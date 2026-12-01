@@ -43,3 +43,7 @@ python optimizer.py export.csv --start "System XY"   # alles manuell wie frueher
 
 - Doppelklick auf **`onhand.py`** (oder `onhand.bat`) → Proben nach Art und Uhrzeit
 - Fenster bleibt offen bis Enter
+
+## Extra: Wie lief es?
+
+- Doppelklick auf **`stats.bat`** → Proben/h, Sprünge, Verkäufe der letzten 7 Tage
