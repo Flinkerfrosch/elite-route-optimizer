@@ -20,7 +20,9 @@ kein Paket, kein Build, keine Tests, kein Linter. Einzige optionale Abhängigkei
 - Eine GUI ist geplant: Halte neue Logik in Funktionen, getrennt von `print`-Ausgaben,
   damit eine Oberfläche sie später aufrufen kann.
 - Keine persönlichen Pfade, Windows-Benutzernamen, CMDR-Namen oder API-Keys ins Repository
-  (Pfade über `Path.home()`, in Doku Platzhalter).
+  (Pfade über `Path.home()`, in Doku Platzhalter). Der Hook `.claude/hooks/check_private_data.py`
+  prüft das bei `git commit`/`git push` automatisch und blockiert bei Treffern; eigene Begriffe
+  stehen nur in der ignorierten `.claude/settings.local.json` unter `env.PRIVATE_DATA_TERMS`.
 - Vor jedem Commit kurz zeigen, was committet wird. Nie ohne Nachfrage pushen.
 - Nach Änderungen testen: `python optimizer.py --help`, `python onhand.py --no-pause`,
   `python stats.py --days 7`
