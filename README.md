@@ -113,6 +113,7 @@ python optimizer.py --ziel Colonia --korridor 300 --out route_korridor.csv
 | Symptom | Ursache | Lösung |
 |---|---|---|
 | Falsches Startsystem / Position nicht gefunden | Journal veraltet oder nicht lesbar | Systemname mit `--start "..."` angeben (sonst optional) |
+| `FEHLER: Kein Spansh-Bodysuche-Export gefunden` | Keine Bodysuche-CSV in Downloads/Projektordner (Routenplaner-Exporte werden übersprungen) | Export der Spansh-**Body**-Suche herunterladen oder Datei als Argument angeben |
 | `HINWEIS: 'route.csv' ist gesperrt` | Datei noch in Excel o. ä. offen | Route steht in `route_HHMMSS.csv` — die importieren oder Excel schließen |
 | `--start` schluckt den CSV-Namen | Argumentreihenfolge: `--start body1.csv` geschrieben | CSV ist Positionsargument, `--start` bekommt den Systemnamen |
 | `FEHLER: Keine System-Spalte gefunden` + Header als ein einziger String | CSV doppelt kodiert (Excel/Copy-Paste) | Aktuelle Skriptversion entpackt automatisch; besser: Original-Download verwenden |

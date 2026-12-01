@@ -257,11 +257,27 @@ def total_length(route):
 # ----------------------------
 # AUTO-DETECTION
 # ----------------------------
+def header_fields(line):
+    """Spaltennamen aus einer CSV-Kopfzeile, auch bei doppelt kodiertem Header."""
+    fields = next(csv.reader([line.strip()]), [])
+    if len(fields) == 1 and "," in fields[0]:
+        fields = next(csv.reader([fields[0]]), [])
+    return fields
+
+
+def is_body_search_header(line):
+    """Spansh-Bodysuche: System-Spalte UND Body-Spalte. Andere Spansh-Exporte
+    (z. B. Routenplaner/exact-plotter) haben 'System Name', aber keine Body-Spalte."""
+    fields = header_fields(line)
+    return bool(pick_col(fields, SYSTEM_COLS) and pick_col(fields, BODY_COLS))
+
+
 def find_spansh_csv():
-    """Sucht den neuesten Spansh-Export im aktuellen Ordner und in Downloads.
-    Erkennung: Header enthaelt 'System Name'. Eigene route*.csv werden ignoriert."""
+    """Sucht den neuesten Spansh-Bodysuche-Export im aktuellen Ordner und in Downloads.
+    Eigene route*.csv werden ignoriert.
+    Rueckgabe: (Pfad oder None, Liste uebersprungener Spansh-Exporte ohne Body-Spalte)."""
     from pathlib import Path
-    candidates = []
+    candidates, skipped = [], []
     for folder in (Path.cwd(), Path.home() / "Downloads"):
         if not folder.is_dir():
             continue
@@ -270,13 +286,16 @@ def find_spansh_csv():
                 continue
             try:
                 with open(p, encoding="utf-8-sig", errors="ignore") as f:
-                    if "System Name" in f.readline():
-                        candidates.append(p)
+                    first = f.readline()
             except OSError:
                 continue
+            if is_body_search_header(first):
+                candidates.append(p)
+            elif "System Name" in first:
+                skipped.append(p)
     if not candidates:
-        return None
-    return max(candidates, key=lambda p: p.stat().st_mtime)
+        return None, skipped
+    return max(candidates, key=lambda p: p.stat().st_mtime), skipped
 
 
 def find_current_position():
@@ -351,13 +370,19 @@ def main():
         target = dict(zip("xyz", KNOWN_TARGETS[key]))
 
     if args.csvfile is None:
-        found = find_spansh_csv()
+        found, skipped = find_spansh_csv()
         if found is None:
-            print("FEHLER: Kein Spansh-Export gefunden (gesucht in Downloads und "
-                  "aktuellem Ordner). Datei als Argument angeben.", file=sys.stderr)
+            print("FEHLER: Kein Spansh-Bodysuche-Export gefunden.\n"
+                  "  Die CSV aus der Spansh-Body-Suche muss im Downloads-Ordner oder "
+                  "im Projektordner liegen\n"
+                  "  (Kopfzeile mit 'System Name' und 'Name'). "
+                  "Alternativ die Datei als Argument angeben.", file=sys.stderr)
+            if skipped:
+                print(f"  {len(skipped)} andere Spansh-Export(e) ohne Body-Spalte "
+                      f"uebersprungen (z. B. Routenplaner).", file=sys.stderr)
             sys.exit(1)
         args.csvfile = str(found)
-        print(f"Verwende Export: {args.csvfile}")
+    print(f"Verwende CSV: {os.path.basename(args.csvfile)}")
 
     auto_start = None
     if args.start is None and args.start_coords is None:
