@@ -1,10 +1,13 @@
 # Elite Dangerous Exobiologie-Routenplaner — Anleitung
 
-Stand: Dezember 2026. Workflow: Spansh-Bodysuche → `optimizer.py` → EDMC SpanshRouter-Plugin.
+Stand: Dezember 2026. Workflow: Oberfläche `gui.bat` (Spansh-Suche online → Route → Live
+fliegen mit automatischem Kopieren). Alternativ: Spansh-Export → `optimizer.py` → EDMC
+SpanshRouter-Plugin.
 
-**Was das Tool macht:** Nimmt einen CSV-Export der Spansh-Bodysuche, filtert Systeme mit
-mindestens 2 Kandidaten-Planeten, berechnet eine kurze Route ab deiner Position
-(Nearest Neighbor + 2-opt) und exportiert sie als Wegpunktliste für das EDMC-Plugin.
+**Was das Tool macht:** Holt passende Planeten aus der Spansh-Bodysuche (online oder als
+CSV-Export), filtert Systeme mit mindestens 2 Kandidaten-Planeten, berechnet eine kurze Route
+ab deiner Position (Nearest Neighbor + 2-opt) und zeigt sie an bzw. schreibt sie als
+Wegpunktliste (`route.csv`, auch für das EDMC-Plugin SpanshRouter).
 
 ---
 
@@ -116,7 +119,18 @@ Start → Ziel genommen und in Flugrichtung sortiert (danach 2-opt).
 python optimizer.py --ziel Colonia --korridor 300 --out route_korridor.csv
 ```
 
-## Schritt 3: Route ins Plugin laden
+## Schritt 3: Fliegen mit der Oberfläche (SpanshRouter nicht nötig)
+
+Das Fenster (`gui.bat`) offen lassen, Haken „Live“ und „Nach Sprung automatisch kopieren“
+an (beides Standard). Vor dem ersten Sprung einmal „Nächstes System kopieren“, dann in der
+Galaxy Map Strg+V → plotten → springen. Nach jedem Sprung auf ein System der Route liegt das
+nächste Ziel automatisch in der Zwischenablage. Nach einem Sprung neben die Route (Tankstopp)
+wird das geplante Ziel noch einmal kopiert; am letzten System meldet die Statusleiste
+„Ende der Route erreicht“. EDMC wird dafür nicht gebraucht (das Fenster liest die
+Journal-Dateien selbst), stört aber auch nicht.
+
+**Alternative: Route in SpanshRouter (EDMC-Plugin) laden** — falls du ohne die Oberfläche
+fliegen willst. Nicht beides gleichzeitig nutzen, sonst kopieren beide.
 
 1. EDMC starten (muss während der gesamten Spielsession laufen)
 2. Im SpanshRouter-Bereich: CSV-Import → **`route.csv`** auswählen
@@ -130,7 +144,7 @@ python optimizer.py --ziel Colonia --korridor 300 --out route_korridor.csv
    sich der „next waypoint" nicht. Lösung: einmal ins Hauptmenü ausloggen und wieder
    einloggen, EDMC dabei laufen lassen.
 
-## Schritt 4: Fliegen
+## Schritt 4: Fliegen mit SpanshRouter (nur bei der Alternative aus Schritt 3)
 
 1. Galaxy Map → Suchfeld → **Strg+V** → Enter → Route plotten → springen
 2. Bei Erreichen eines Wegpunkts legt das Plugin automatisch den nächsten ins Clipboard

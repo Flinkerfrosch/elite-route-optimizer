@@ -42,7 +42,14 @@ python optimizer.py --ohne-besuchte 30   # Systeme der letzten 30 Tage auslassen
 python optimizer.py export.csv --start "System XY"   # alles manuell wie frueher
 ```
 
-## 3. Route laden und fliegen
+## 3. Fliegen
+
+**Mit der Oberfläche (empfohlen, SpanshRouter nicht nötig):** Fenster offen lassen, Haken
+„Live“ und „Nach Sprung automatisch kopieren“ an (Standard). Einmal „Nächstes System kopieren“,
+dann Galaxy Map → **Strg+V** → plotten → springen. Nach jedem Sprung auf ein Routensystem liegt
+das nächste Ziel automatisch in der Zwischenablage, auch nach einem Tankstopp daneben.
+
+**Alternative mit SpanshRouter (EDMC-Plugin)**, nicht gleichzeitig mit der Oberfläche:
 
 - EDMC starten (bleibt die ganze Session offen)
 - SpanshRouter → Import → **`route.csv`** (nicht den Spansh-Export!)

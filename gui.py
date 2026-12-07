@@ -171,6 +171,7 @@ class RoutePanel(ttk.Frame):
         self.current_system = None  # aktuelle Position aus dem Journal (Name)
         self.last_selected = s.get("selected")  # zuletzt markiertes System (Name)
         self.progress_name = s.get("progress")  # letztes erreichtes System der Route (Name)
+        self.v_autocopy = tk.BooleanVar(value=s.get("autocopy", True))
 
         self._build(targets)
         self._update_states()
@@ -303,6 +304,8 @@ class RoutePanel(ttk.Frame):
         ttk.Label(top, textvariable=self.v_summary).pack(side="left")
         ttk.Button(top, text="Naechstes System kopieren", command=self.copy_next).pack(
             side="right")
+        ttk.Checkbutton(top, text="Nach Sprung automatisch kopieren (bei Live)",
+                        variable=self.v_autocopy).pack(side="right", padx=(0, 12))
         ttk.Label(res, text="Doppelklick auf eine Zeile kopiert den Systemnamen.",
                   foreground="gray").pack(anchor="w")
         frame, self.tree = make_tree(res, [
@@ -414,6 +417,27 @@ class RoutePanel(ttk.Frame):
             self.progress_name = self.rows[idx]["name"]
             self._select(idx)
         self._show_progress()
+
+    def on_jump(self, name):
+        """Live-Sprung. Mit "automatisch kopieren" landet das naechste Ziel in der
+        Zwischenablage: nach einem Routensystem das System danach, nach einem Sprung neben
+        die Route (Tankstopp) noch einmal das geplante Ziel. Rueckgabe: Text fuer die Statusleiste."""
+        self.on_position(name)
+        msg = f"Live: angekommen in {name}"
+        if not self.v_autocopy.get() or len(self.rows) < 2:
+            return msg
+        here = self._row_of(name)
+        if here is not None:
+            target = here + 1
+        else:
+            p, sel = self._row_of(self.progress_name), self._selected_index()
+            if p is None:
+                return msg  # noch nie auf der Route gewesen: nichts Sinnvolles zu kopieren
+            target = sel if sel is not None and sel > p else p + 1
+        if target >= len(self.rows):
+            return msg + " | Ende der Route erreicht."
+        self.copy_row(target)
+        return msg + f" | kopiert: {self.rows[target]['name']}"
 
     def _show_progress(self):
         """Spalte Status: besucht / hier / naechstes Ziel."""
@@ -640,6 +664,7 @@ class RoutePanel(ttk.Frame):
             "korridor": self.v_korridor.get(), "exclude": self.v_exclude.get(),
             "exclude_days": self.v_exclude_days.get(), "out": self.v_out.get(),
             "selected": self._selected_name(), "progress": self.progress_name,
+            "autocopy": self.v_autocopy.get(),
         }
 
     def _selected_name(self):
@@ -916,8 +941,7 @@ class App(tk.Tk):
         jumps = [ev["StarSystem"] for ev in events
                  if ev.get("event") in core.POSITION_EVENTS and ev.get("StarSystem")]
         if jumps:
-            self.route.on_position(jumps[-1])
-            self.status(f"Live: angekommen in {jumps[-1]}")
+            self.status(self.route.on_jump(jumps[-1]))
 
     def save(self):
         self.settings["route"] = self.route.settings()

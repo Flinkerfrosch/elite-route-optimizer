@@ -22,6 +22,10 @@ Eine tkinter-GUI ist in Arbeit (Plan: Phasen 1a/1b Kern, 2a–2d GUI).
   `poll()` im GUI-Thread (nur neue Bytes, schnell) → `OnhandPanel.feed`, Positions-Events →
   `RoutePanel.on_position` (Markierung + Statusspalte besucht/hier/nächstes; nicht auf der Route →
   bleibt stehen). Markiertes System und Fortschritt stehen in den Einstellungen.
+  `RoutePanel.on_jump` (nur live): mit Haken „automatisch kopieren“ landet das nächste Ziel in
+  der Zwischenablage (Routensystem → Zeile danach; Tankstopp daneben → geplantes Ziel erneut;
+  letztes System → Statusmeldung). Beim Start des Fensters wird nie kopiert. Ersetzt für Exo
+  das EDMC-Plugin SpanshRouter.
 - `*.bat`: Doppelklick-Starter mit festen Argumenten und `pause`; reichen `%*` durch
 - `tests/test_core.py`: `unittest`-Tests für den Kern
 
