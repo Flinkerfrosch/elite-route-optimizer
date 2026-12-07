@@ -14,8 +14,11 @@ import json
 import math
 import os
 import sys
+import re
 import time
+import urllib.error
 import urllib.parse
+import urllib.request
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -110,6 +113,8 @@ class JournalWatcher:
     def _read_new(self, final=False):
         """Neue vollstaendige Zeilen der aktuellen Datei. final: Datei ist abgeschlossen,
         auch eine letzte Zeile ohne Zeilenumbruch gilt."""
+        if self.path is None:
+            return []
         try:
             with open(self.path, "rb") as f:
                 f.seek(0, 2)
@@ -490,11 +495,157 @@ def total_length(route):
     return sum(dist(route[k], route[k + 1]) for k in range(len(route) - 1))
 
 
-def plan_route(csv_path, start=None, start_coords=None, auto_start=None, min_bodies=2,
+# ----------------------------
+# SPANSH-SUCHE (online statt CSV-Export)
+# ----------------------------
+# Spansh hat keine offiziell dokumentierte API; das sind die Aufrufe, die die Website selbst
+# nutzt. Aendert Spansh etwas, kommt eine FEHLER-Meldung; der CSV-Weg bleibt unberuehrt.
+SPANSH_API = "https://spansh.co.uk/api"
+SPANSH_USER_AGENT = "exobio-route-tool (python urllib)"
+SPANSH_PAGE_SIZE = 500        # Treffer pro Abruf (so viel liefert auch die Website)
+SPANSH_MAX_BODIES = 10000     # mehr nennt Spansh nicht
+SPANSH_PAUSE_S = 1.0          # Pause zwischen zwei Abrufen, Spansh nicht ueberlasten
+
+# Eingebaute Suche: High metal content worlds mit duenner Atmosphaere, max. 0,27 g
+SPANSH_DEFAULT_SEARCH = {
+    "filters": {
+        "subtype": {"value": ["High metal content world"]},
+        "gravity": {"comparison": "<=>", "value": [0, 0.27]},
+        "atmosphere": {"value": [
+            "Hot thin Carbon dioxide", "Hot thin Sulphur dioxide", "Thin Carbon dioxide",
+            "Thin Carbon dioxide-rich", "Thin Sulphur dioxide", "Thin Water", "Thin Water-rich",
+            "Thin Oxygen", "Thin Ammonia", "Thin Ammonia and Oxygen", "Thin Ammonia-rich",
+        ]},
+    },
+    "sort": [{"distance": {"direction": "asc"}}],
+}
+
+_UUID_RE = re.compile(r"[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-"
+                      r"[0-9A-Fa-f]{12}")
+
+
+def spansh_search_id(text):
+    """Such-ID aus einer Spansh-URL (.../bodies/search/<ID>/1) oder der ID selbst."""
+    m = _UUID_RE.search(text or "")
+    if not m:
+        raise ExobioError("Keine Spansh-Such-ID erkannt. Erwartet wird ein Link wie "
+                          "https://www.spansh.co.uk/bodies/search/<ID>/1")
+    return m.group(0).upper()
+
+
+def spansh_call(method, path, body=None):
+    """Ein Aufruf der Spansh-API. Rueckgabe: JSON (dict). Fehler als ExobioError."""
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(SPANSH_API + path, data=data, method=method, headers={
+        "User-Agent": SPANSH_USER_AGENT, "Content-Type": "application/json",
+        "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            raw = resp.read()
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise ExobioError("Spansh: Suche nicht gefunden (Link pruefen).") from None
+        if e.code == 400:
+            raise ExobioError("Spansh hat die Suche abgelehnt (HTTP 400). Filter der "
+                              "Suche oder Startposition pruefen.") from None
+        raise ExobioError(f"Spansh antwortet mit HTTP {e.code}. Spaeter erneut "
+                          f"versuchen.") from None
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        reason = getattr(e, "reason", e)
+        raise ExobioError(f"Spansh nicht erreichbar ({reason}). Internet pruefen oder "
+                          f"den CSV-Export nutzen.") from None
+    try:
+        result = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        result = None
+    if not isinstance(result, dict):
+        raise ExobioError("Spansh: unerwartete Antwort (Format geaendert?). "
+                          "Den CSV-Export nutzen.")
+    return result
+
+
+def spansh_load_search(search_id, call=spansh_call):
+    """Filter und Sortierung einer gespeicherten Spansh-Suche (ohne Referenzsystem)."""
+    data = call("GET", f"/bodies/search/recall/{search_id}")
+    search = data.get("search")
+    if not isinstance(search, dict) or not isinstance(search.get("filters"), dict):
+        raise ExobioError("Spansh: gespeicherte Suche hat kein bekanntes Format.")
+    return {"filters": search["filters"], "sort": search.get("sort") or []}
+
+
+def spansh_fetch_bodies(search=None, coords=None, system=None, max_bodies=2000,
+                        log=default_log, call=spansh_call, pause=SPANSH_PAUSE_S):
+    """Holt die Treffer einer Body-Suche, nach Entfernung von coords {x,y,z} (bevorzugt,
+    klappt auch in Systemen, die Spansh nicht kennt) bzw. vom Systemnamen system.
+    Rueckgabe: Liste von {"system", "body", "x", "y", "z"}."""
+    search = search or SPANSH_DEFAULT_SEARCH
+    max_bodies = max(1, min(int(max_bodies), SPANSH_MAX_BODIES))
+    query = {"filters": search["filters"], "sort": search.get("sort") or [],
+             "size": SPANSH_PAGE_SIZE}
+    if coords is not None:
+        query["reference_coords"] = {k: coords[k] for k in ("x", "y", "z")}
+    elif system:
+        query["reference_system"] = system
+    else:
+        raise ExobioError("Spansh-Suche braucht eine Startposition (System oder Koordinaten).")
+
+    bodies, page = [], 0
+    while len(bodies) < max_bodies:
+        if page and pause:
+            time.sleep(pause)
+        data = call("POST", "/bodies/search", dict(query, page=page))
+        results, count = data.get("results"), data.get("count")
+        if not isinstance(results, list):
+            raise ExobioError("Spansh: Antwort ohne Trefferliste (Format geaendert?).")
+        for r in results:
+            try:
+                bodies.append({"system": r["system_name"], "body": r["name"],
+                               "x": float(r["system_x"]), "y": float(r["system_y"]),
+                               "z": float(r["system_z"])})
+            except (KeyError, TypeError, ValueError):
+                raise ExobioError("Spansh: Treffer ohne Systemname oder Koordinaten "
+                                  "(Format geaendert?).") from None
+        total = min(count, SPANSH_MAX_BODIES) if isinstance(count, int) else None
+        log(f"Spansh: {len(bodies)} von {total if total is not None else '?'} Bodies geholt")
+        page += 1
+        if len(results) < SPANSH_PAGE_SIZE or (total is not None and len(bodies) >= total):
+            break
+    return bodies[:max_bodies]
+
+
+def spansh_systems(bodies):
+    """Treffer -> dict system -> {"bodies": set, "coords": dict} (wie load_spansh)."""
+    systems = {}
+    for b in bodies:
+        e = systems.setdefault(b["system"], {"bodies": set(), "coords": None})
+        e["bodies"].add(b["body"])
+        e["coords"] = {"x": b["x"], "y": b["y"], "z": b["z"]}
+    return systems
+
+
+def fetch_spansh_systems(search_url=None, coords=None, system=None, max_bodies=2000,
+                         log=default_log, call=spansh_call, pause=SPANSH_PAUSE_S):
+    """Online-Suche fuer plan_route(systems=...). search_url leer = eingebaute Filter,
+    sonst Filter der gespeicherten Spansh-Suche (deren Referenzsystem wird ersetzt)."""
+    if search_url:
+        search_id = spansh_search_id(search_url)
+        log(f"Spansh-Suche: gespeicherte Suche {search_id}")
+        search = spansh_load_search(search_id, call)
+    else:
+        log("Spansh-Suche: eingebaute Filter (High metal content, duenne Atmosphaere, "
+            "<= 0,27 g)")
+        search = SPANSH_DEFAULT_SEARCH
+    bodies = spansh_fetch_bodies(search, coords=coords, system=system,
+                                 max_bodies=max_bodies, log=log, call=call, pause=pause)
+    return spansh_systems(bodies)
+
+
+def plan_route(csv_path=None, start=None, start_coords=None, auto_start=None, min_bodies=2,
                target=None, korridor=None, exclude_visited=None, cache=None,
-               log=default_log):
+               log=default_log, systems=None):
     """Liest den Export, filtert, holt fehlende Koordinaten und berechnet die Route.
 
+    csv_path:        Spansh-Export; alternativ systems (spansh_systems() der Online-Suche)
     start:           Name des Startsystems (bei auto_start dessen Name)
     start_coords:    (x, y, z) direkt angegeben
     auto_start:      Knoten aus find_current_position()
@@ -509,9 +660,12 @@ def plan_route(csv_path, start=None, start_coords=None, auto_start=None, min_bod
     stats = {}
     result = {"route": None, "stats": stats}
 
-    systems = load_spansh(csv_path, log)
+    if systems is None:
+        systems = load_spansh(csv_path, log)
+        log(f"Systeme in CSV: {len(systems)}")
+    else:
+        log(f"Systeme in der Spansh-Suche: {len(systems)}")
     stats["systems_csv"] = len(systems)
-    log(f"Systeme in CSV: {len(systems)}")
 
     filtered = {n: e for n, e in systems.items() if len(e["bodies"]) >= min_bodies}
     stats["systems_filtered"] = len(filtered)

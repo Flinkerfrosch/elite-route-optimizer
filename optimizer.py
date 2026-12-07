@@ -13,6 +13,7 @@ Usage:
     python optimizer.py                     # Vollautomatik: neuester Export + Position aus Journal
     python optimizer.py spansh.csv --start "Dein Startsystem" [--min-bodies 2]
     python optimizer.py --ziel "Sagittarius A*" --korridor 300 --out route_korridor.csv
+    python optimizer.py --spansh            # Bodies online bei Spansh suchen (ohne CSV)
 """
 
 import argparse
@@ -20,8 +21,10 @@ import os
 import sys
 
 from exobio_core import (KNOWN_TARGETS, ExobioError, coords_path_for, dist,
-                         find_current_position, find_spansh_csv, plan_route,
-                         resolve_target, save_route, visited_systems, write_route_coords)
+                         fetch_spansh_systems, find_current_position, find_spansh_csv,
+                         plan_route,
+                         resolve_target, save_route, spansh_search_id, visited_systems,
+                         write_route_coords)
 
 
 def print_route(route):
@@ -37,8 +40,14 @@ def print_route(route):
 
 def run(args):
     target = resolve_target(args.ziel, args.ziel_coords)
+    online = args.spansh is not None
 
-    if args.csvfile is None:
+    if online:
+        if args.csvfile is not None:
+            raise ExobioError("Entweder eine CSV-Datei oder --spansh angeben, nicht beides.")
+        if args.spansh:
+            spansh_search_id(args.spansh)  # Link frueh pruefen, vor Journal und Abruf
+    elif args.csvfile is None:
         found, skipped = find_spansh_csv()
         if found is None:
             msg = ("Kein Spansh-Bodysuche-Export gefunden.\n"
@@ -51,7 +60,8 @@ def run(args):
                         f"uebersprungen (z. B. Routenplaner).")
             raise ExobioError(msg)
         args.csvfile = str(found)
-    print(f"Verwende CSV: {os.path.basename(args.csvfile)}")
+    if args.csvfile is not None:
+        print(f"Verwende CSV: {os.path.basename(args.csvfile)}")
 
     auto_start = None
     if args.start is None and args.start_coords is None:
@@ -66,9 +76,19 @@ def run(args):
     if args.ohne_besuchte is not None:
         exclude = visited_systems(days=args.ohne_besuchte)
 
+    systems = None
+    if online:
+        # Referenz bevorzugt als Koordinaten: klappt auch in Systemen, die Spansh nicht kennt
+        coords = auto_start
+        if args.start_coords is not None:
+            coords = dict(zip("xyz", args.start_coords))
+        systems = fetch_spansh_systems(args.spansh, coords=coords, system=args.start,
+                                       max_bodies=args.max_bodies)
+
     result = plan_route(args.csvfile, start=args.start, start_coords=args.start_coords,
                         auto_start=auto_start, min_bodies=args.min_bodies,
-                        target=target, korridor=args.korridor, exclude_visited=exclude)
+                        target=target, korridor=args.korridor, exclude_visited=exclude,
+                        systems=systems)
     route = result["route"]
     if route is None:
         return
@@ -113,6 +133,14 @@ def main():
     ap.add_argument("--ohne-besuchte", type=int, metavar="TAGE",
                     help="Systeme auslassen, in denen du in den letzten TAGE Tagen "
                          "warst (aus den Elite-Journal-Dateien)")
+    ap.add_argument("--spansh", nargs="?", const="", metavar="URL",
+                    help="Bodies online bei Spansh suchen statt einer CSV. Ohne URL: "
+                         "eingebaute Filter (High metal content, duenne Atmosphaere, "
+                         "<= 0,27 g); mit URL einer gespeicherten Spansh-Suche deren Filter. "
+                         "Referenz ist immer die Startposition.")
+    ap.add_argument("--max-bodies", type=int, default=2000, metavar="N",
+                    help="--spansh: hoechstens N Bodies holen, naechste zuerst "
+                         "(default 2000, max 10000)")
     args = ap.parse_args()
 
     try:

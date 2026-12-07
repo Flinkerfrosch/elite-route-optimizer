@@ -150,6 +150,9 @@ class RoutePanel(ttk.Frame):
         self.rows = []
         self.busy = False
 
+        self.v_source = tk.StringVar(value=s.get("source", "spansh"))
+        self.v_max_bodies = tk.StringVar(value=str(s.get("max_bodies", 2000)))
+        self.v_spansh_url = tk.StringVar(value=s.get("spansh_url", ""))
         self.v_start_mode = tk.StringVar(value=s.get("start_mode", "auto"))
         self.v_start_name = tk.StringVar(value=s.get("start_name", ""))
         self.v_start_xyz = [tk.StringVar(value=v) for v in s.get("start_xyz", ["", "", ""])]
@@ -182,13 +185,37 @@ class RoutePanel(ttk.Frame):
         form.columnconfigure(1, weight=1)
         r = 0
 
-        ttk.Label(form, text="Spansh-Export:").grid(row=r, column=0, sticky="w")
-        ttk.Label(form, textvariable=self.v_csv_label).grid(row=r, column=1, sticky="w")
-        btns = ttk.Frame(form)
-        btns.grid(row=r, column=2, sticky="e")
-        ttk.Button(btns, text="Neuesten suchen", command=self.find_csv).pack(side="left")
-        ttk.Button(btns, text="Datei waehlen ...", command=self.choose_csv).pack(
-            side="left", padx=(4, 0))
+        ttk.Label(form, text="Quelle:").grid(row=r, column=0, sticky="nw")
+        src = ttk.Frame(form)
+        src.grid(row=r, column=1, columnspan=2, sticky="ew")
+        src.columnconfigure(2, weight=1)
+        ttk.Radiobutton(src, text="Spansh-Suche online", value="spansh",
+                        variable=self.v_source, command=self._update_states
+                        ).grid(row=0, column=0, sticky="w")
+        online = ttk.Frame(src)
+        online.grid(row=0, column=1, columnspan=2, sticky="w")
+        ttk.Label(online, text="max. Bodies (naechste zuerst):").pack(side="left",
+                                                                       padx=(8, 4))
+        self.s_max_bodies = ttk.Spinbox(online, from_=500, to=core.SPANSH_MAX_BODIES,
+                                        increment=500, width=7,
+                                        textvariable=self.v_max_bodies)
+        self.s_max_bodies.pack(side="left")
+        ttk.Label(src, text="    eigener Link (leer = eingebaut):").grid(
+            row=1, column=0, sticky="w")
+        self.e_spansh_url = ttk.Entry(src, textvariable=self.v_spansh_url, width=40)
+        self.e_spansh_url.grid(row=1, column=1, columnspan=2, sticky="ew", padx=(8, 0))
+        ttk.Radiobutton(src, text="Spansh-Export (CSV):", value="csv",
+                        variable=self.v_source, command=self._update_states
+                        ).grid(row=2, column=0, sticky="w", pady=(4, 0))
+        # Knoepfe vor dem Dateinamen: bei schmalem Fenster wird nur der Name abgeschnitten
+        ttk.Label(src, textvariable=self.v_csv_label).grid(row=2, column=2, sticky="w",
+                                                           padx=(8, 0), pady=(4, 0))
+        btns = ttk.Frame(src)
+        btns.grid(row=2, column=1, sticky="w", padx=(8, 0), pady=(4, 0))
+        self.b_find_csv = ttk.Button(btns, text="Neuesten suchen", command=self.find_csv)
+        self.b_find_csv.pack(side="left")
+        self.b_choose_csv = ttk.Button(btns, text="Datei waehlen ...", command=self.choose_csv)
+        self.b_choose_csv.pack(side="left", padx=(4, 0))
         r += 1
 
         ttk.Label(form, text="Start:").grid(row=r, column=0, sticky="nw", pady=(6, 0))
@@ -300,6 +327,11 @@ class RoutePanel(ttk.Frame):
         self.log_text.tag_configure("err", foreground="#b00020")
 
     def _update_states(self):
+        online = self.v_source.get() == "spansh"
+        for w in (self.s_max_bodies, self.e_spansh_url):
+            w.configure(state="normal" if online else "disabled")
+        for w in (self.b_find_csv, self.b_choose_csv):
+            w.configure(state="disabled" if online else "normal")
         sm = self.v_start_mode.get()
         self.e_start_name.configure(state="normal" if sm == "name" else "disabled")
         for e in self.e_start_xyz:
@@ -396,9 +428,11 @@ class RoutePanel(ttk.Frame):
     # --- Berechnen ---
     def collect_params(self):
         """Eingaben pruefen. Rueckgabe: dict fuer _compute_job."""
-        if not self.csv_path:
+        online = self.v_source.get() == "spansh"
+        if not online and not self.csv_path:
             raise core.ExobioError("Kein Spansh-Export gewaehlt.")
-        p = {"csv": self.csv_path,
+        p = {"csv": None if online else self.csv_path, "online": online,
+             "spansh_url": self.v_spansh_url.get().strip(), "max_bodies": None,
              "min_bodies": parse_int(self.v_min_bodies.get(), "Min. Bodies", 1),
              "start_mode": self.v_start_mode.get(), "start": None, "start_coords": None,
              "target_name": None, "target_coords": None, "korridor": None,
@@ -420,6 +454,12 @@ class RoutePanel(ttk.Frame):
                 p["korridor"] = parse_float(self.v_korridor.get(), "Korridor")
         if self.v_exclude.get():
             p["exclude_days"] = parse_int(self.v_exclude_days.get(), "Tage", 1)
+        if online:
+            p["max_bodies"] = parse_int(self.v_max_bodies.get(), "max. Bodies", 1)
+            if p["max_bodies"] > core.SPANSH_MAX_BODIES:
+                raise core.ExobioError(f"max. Bodies: hoechstens {core.SPANSH_MAX_BODIES}.")
+            if p["spansh_url"]:
+                core.spansh_search_id(p["spansh_url"])  # Link vor dem Abruf pruefen
         out = self.v_out.get().strip()
         if not out:
             raise core.ExobioError("Ausgabedatei: bitte einen Namen eingeben.")
@@ -432,7 +472,8 @@ class RoutePanel(ttk.Frame):
     def _compute_job(p, log):
         """Laeuft im Hintergrund-Thread: keine tkinter-Aufrufe!"""
         target = core.resolve_target(p["target_name"], p["target_coords"])
-        log(f"Verwende CSV: {os.path.basename(p['csv'])}")
+        if p["csv"]:
+            log(f"Verwende CSV: {os.path.basename(p['csv'])}")
         start, auto_start = p["start"], None
         if p["start_mode"] == "auto":
             auto_start = core.find_current_position()
@@ -445,10 +486,18 @@ class RoutePanel(ttk.Frame):
         exclude = None
         if p["exclude_days"] is not None:
             exclude = core.visited_systems(days=p["exclude_days"])
+        systems = None
+        if p["online"]:
+            # Referenz bevorzugt als Koordinaten: klappt auch in Systemen, die Spansh nicht kennt
+            coords = auto_start
+            if p["start_coords"] is not None:
+                coords = dict(zip("xyz", p["start_coords"]))
+            systems = core.fetch_spansh_systems(p["spansh_url"], coords=coords, system=start,
+                                                max_bodies=p["max_bodies"], log=log)
         result = core.plan_route(p["csv"], start=start, start_coords=p["start_coords"],
                                  auto_start=auto_start, min_bodies=p["min_bodies"],
                                  target=target, korridor=p["korridor"],
-                                 exclude_visited=exclude, log=log)
+                                 exclude_visited=exclude, log=log, systems=systems)
         route = result["route"]
         if route is not None:
             out = core.save_route(p["out"], route, log)
@@ -582,6 +631,8 @@ class RoutePanel(ttk.Frame):
 
     def settings(self):
         return {
+            "source": self.v_source.get(), "max_bodies": self.v_max_bodies.get(),
+            "spansh_url": self.v_spansh_url.get(),
             "start_mode": self.v_start_mode.get(), "start_name": self.v_start_name.get(),
             "start_xyz": [v.get() for v in self.v_start_xyz],
             "min_bodies": self.v_min_bodies.get(), "mode": self.v_mode.get(),

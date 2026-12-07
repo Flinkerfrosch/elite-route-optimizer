@@ -3,7 +3,13 @@
 Voraussetzungen (bereits eingerichtet): Python, EDMC mit SpanshRouter-Plugin.
 Bei Fehlern → Fehlertabelle in der README.md.
 
-## 1. Spansh-Export holen
+## 1. Spansh-Export holen (oder überspringen)
+
+**Neu: ohne Export.** In der Oberfläche Quelle „Spansh-Suche online“ wählen (Standard) und
+„Route berechnen“, oder `route_spansh.bat` doppelklicken: Die Bodies kommen direkt von Spansh,
+rund um deine aktuelle Position, mit den eingebauten Filtern. Dann weiter mit Schritt 3.
+
+Mit Export:
 
 - https://spansh.co.uk → Body-Suche → Kriterien setzen, Referenz = aktuelle Position
 - **Spalten X, Y, Z mit exportieren** (vor dem Download prüfen)

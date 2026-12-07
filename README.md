@@ -23,6 +23,19 @@ mindestens 2 Kandidaten-Planeten, berechnet eine kurze Route ab deiner Position
 
 ## Schritt 1: Spansh-Suche und Export
 
+**Ohne Export (empfohlen):** Die Oberfläche (Quelle „Spansh-Suche online“), `route_spansh.bat`
+oder `python optimizer.py --spansh` fragen die Spansh-Body-Suche direkt ab. Referenz ist immer
+deine Position aus dem Journal (als Koordinaten, klappt also auch in Systemen, die Spansh nicht
+kennt); X/Y/Z-Spalten auswählen entfällt. Eingebaute Filter: High metal content world, dünne
+Atmosphäre (11 Arten), Gravitation ≤ 0,27 g. Andere Filter: Suche auf spansh.co.uk speichern
+und den Link angeben (`--spansh "<Link>"` bzw. Feld „eigener Link“); deren Referenzsystem wird
+ersetzt. `--max-bodies N` (Standard 2000, höchstens 10.000) begrenzt die Treffer, die nächsten
+zuerst; 2000 Bodies reichen in dünnen Gegenden gut 1.400 ly weit. Spansh hat keine offizielle
+API: Ändert Spansh etwas, kommt eine FEHLER-Meldung, und der Export-Weg unten bleibt.
+Für Korridor-Routen zu fernen Zielen ist der Export besser (online kommen nur die nächsten Treffer).
+
+**Mit Export:**
+
 1. https://spansh.co.uk → Bodies (Body-Suche)
 2. Suchkriterien setzen (Atmosphäre, Landbarkeit, ggf. „nicht entdeckt" für First Footfall),
    Referenzsystem = aktuelle Position
@@ -38,8 +51,9 @@ mindestens 2 Kandidaten-Planeten, berechnet eine kurze Route ab deiner Position
 
 ## Schritt 2: Route berechnen
 
-**Mit Oberfläche: Doppelklick auf `gui.bat`.** Reiter „Route“: Export und Position werden
-automatisch gefunden, Einstellungen wie unten per Klick, „Route berechnen“ schreibt `route.csv`
+**Mit Oberfläche: Doppelklick auf `gui.bat`.** Reiter „Route“: Quelle „Spansh-Suche online“
+(Standard) oder „Spansh-Export (CSV)“; Export und Position werden automatisch gefunden,
+Einstellungen wie unten per Klick, „Route berechnen“ schreibt `route.csv`
 und zeigt die Route als Tabelle. „Nächstes System kopieren“ legt bei jedem Klick das nächste
 Ziel in die Zwischenablage, Doppelklick auf eine Zeile kopiert genau dieses System.
 „Route laden …“ zeigt eine vorhandene `route.csv` an. Die Reiter „Proben an Bord“ und
@@ -90,6 +104,7 @@ geplanten GUI). `route.csv` selbst bleibt im gewohnten Format.
 
 - `route_alle.bat` — auch Systeme mit nur 1 Kandidaten (`--min-bodies 1`), schreibt `route_alle.csv`
 - `route_korridor.bat` — Korridor-Modus Richtung Sagittarius A*, schreibt `route_korridor.csv`
+- `route_spansh.bat` — ohne Export, Bodies online bei Spansh suchen (`--spansh`), schreibt `route.csv`
 
 **Korridor-Modus:** Statt einer Rundroute werden nur Ziele entlang der Linie
 Start → Ziel genommen und in Flugrichtung sortiert (danach 2-opt).
@@ -157,6 +172,7 @@ python optimizer.py --ziel Colonia --korridor 300 --out route_korridor.csv
 | `route.bat` | Doppelklick: Vollautomatik → `route.csv` |
 | `route_alle.bat` | Wie `route.bat`, auch Systeme mit 1 Kandidaten → `route_alle.csv` |
 | `route_korridor.bat` | Korridor-Modus Richtung Sagittarius A* → `route_korridor.csv` |
+| `route_spansh.bat` | Doppelklick: ohne Export, Bodies online bei Spansh suchen → `route.csv` |
 | `QUICKSTART.md` | Kurzanleitung |
 | `body1.csv` (o. ä.) | Roher Spansh-Export — Input, niemals ins Plugin laden |
 | `route.csv` | Berechnete Route — DAS ist die Plugin-Importdatei |

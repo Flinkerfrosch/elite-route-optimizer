@@ -486,6 +486,7 @@ class JournalWatcherTest(unittest.TestCase):
         append(p1, line(self.jump(2)))
         write_journal(self.d, self.J2, [self.jump(3)])
         self.assertEqual(self.systems(w.poll()), ["Testsystem 2", "Testsystem 3"])
+        assert w.path is not None
         self.assertEqual(w.path.name, self.J2)
         append(self.d / self.J2, line(self.jump(4)))
         self.assertEqual(self.systems(w.poll()), ["Testsystem 4"])
@@ -591,6 +592,108 @@ class CollectStatsTest(unittest.TestCase):
     def test_ohne_ordner(self):
         with self.assertRaises(core.ExobioError):
             core.collect_stats(Path(self.tmp.name) / "fehlt", now=self.NOW)
+
+
+class FakeSpansh:
+    """Erfundene Spansh-API: liefert `total` Bodies seitenweise, 2 Bodies je System."""
+
+    def __init__(self, total=1200, count=None, recall=None):
+        self.total, self.count = total, total if count is None else count
+        self.recall, self.calls = recall, []
+
+    def __call__(self, method, path, body=None):
+        self.calls.append((method, path, body))
+        if method == "GET":
+            if self.recall is None:
+                raise core.ExobioError("Spansh: Suche nicht gefunden (Link pruefen).")
+            return {"search": self.recall}
+        assert body is not None
+        start = body["page"] * body["size"]
+        results = [{"system_name": f"Testsystem {i // 2}", "name": f"Testsystem {i // 2} {i % 2 + 1}",
+                    "system_x": float(i // 2), "system_y": 0.0, "system_z": 0.0}
+                   for i in range(start, min(start + body["size"], self.total))]
+        return {"count": self.count, "from": start, "size": body["size"], "results": results}
+
+
+class SpanshTest(unittest.TestCase):
+    POS = {"x": -1.0, "y": 0.0, "z": 0.0}
+
+    def fetch(self, fake, **kw):
+        log = Log()
+        bodies = core.spansh_fetch_bodies(coords=self.POS, call=fake, pause=0, log=log, **kw)
+        return bodies, log
+
+    def test_such_id_aus_link(self):
+        uid = "5a63cf42-f26d-11f1-be8e-b2eeb0be7239"
+        self.assertEqual(core.spansh_search_id(f"https://www.spansh.co.uk/bodies/search/{uid}/1"),
+                         uid.upper())
+        self.assertEqual(core.spansh_search_id(uid), uid.upper())
+        with self.assertRaises(core.ExobioError):
+            core.spansh_search_id("https://www.spansh.co.uk/bodies")
+
+    def test_seitenweise_bis_max(self):
+        fake = FakeSpansh(total=1200)
+        bodies, _ = self.fetch(fake, max_bodies=800)
+        self.assertEqual(len(bodies), 800)
+        self.assertEqual([c[2]["page"] for c in fake.calls], [0, 1])
+        # eingebaute Filter + Koordinaten als Referenz
+        q = fake.calls[0][2]
+        self.assertEqual(q["filters"], core.SPANSH_DEFAULT_SEARCH["filters"])
+        self.assertEqual(q["reference_coords"], self.POS)
+        self.assertNotIn("reference_system", q)
+
+    def test_weniger_treffer_als_max(self):
+        fake = FakeSpansh(total=700)
+        bodies, log = self.fetch(fake, max_bodies=2000)
+        self.assertEqual(len(bodies), 700)
+        self.assertEqual(len(fake.calls), 2)
+        self.assertIn("Spansh: 700 von 700 Bodies geholt", log.out)
+
+    def test_stopp_bei_count(self):
+        fake = FakeSpansh(total=1000, count=500)  # Spansh nennt weniger, als es liefern wuerde
+        bodies, _ = self.fetch(fake, max_bodies=2000)
+        self.assertEqual(len(bodies), 500)
+        self.assertEqual(len(fake.calls), 1)
+
+    def test_systemname_als_referenz(self):
+        fake = FakeSpansh(total=10)
+        core.spansh_fetch_bodies(system="Testsystem Start", call=fake, pause=0, log=Log())
+        self.assertEqual(fake.calls[0][2]["reference_system"], "Testsystem Start")
+        with self.assertRaises(core.ExobioError):
+            core.spansh_fetch_bodies(call=fake, pause=0, log=Log())
+
+    def test_gespeicherte_suche(self):
+        recall = {"filters": {"subtype": {"value": ["Testtyp"]}}, "sort": [],
+                  "reference_system": "Testsystem Alt", "page": 3}
+        fake = FakeSpansh(total=10, recall=recall)
+        search = core.spansh_load_search("ID", call=fake)
+        self.assertEqual(search, {"filters": recall["filters"], "sort": []})
+        core.spansh_fetch_bodies(search, coords=self.POS, call=fake, pause=0, log=Log())
+        q = fake.calls[-1][2]
+        self.assertEqual(q["filters"], recall["filters"])
+        self.assertEqual(q["page"], 0)
+        self.assertNotIn("reference_system", q)  # altes Referenzsystem wird ersetzt
+        with self.assertRaises(core.ExobioError):
+            core.spansh_load_search("ID", call=lambda *a: {"search": None})
+
+    def test_kaputte_antwort(self):
+        with self.assertRaises(core.ExobioError):
+            self.fetch(lambda *a: {"count": 1})
+        with self.assertRaises(core.ExobioError):
+            self.fetch(lambda *a: {"count": 1, "results": [{"name": "Testsystem 1 a"}]})
+
+    def test_route_aus_spansh(self):
+        bodies, _ = self.fetch(FakeSpansh(total=9))  # Systeme 0-3 mit 2 Bodies, 4 mit 1
+        systems = core.spansh_systems(bodies)
+        self.assertEqual(len(systems), 5)
+        log = Log()
+        r = core.plan_route(systems=systems, start="Testsystem Start", start_coords=(-1, 0, 0),
+                            min_bodies=2, cache={}, log=log)
+        route = r["route"]
+        assert route is not None
+        self.assertEqual([n["name"] for n in route],
+                         ["Testsystem Start"] + [f"Testsystem {i}" for i in range(4)])
+        self.assertIn("Systeme in der Spansh-Suche: 5", log.out)
 
 
 if __name__ == "__main__":

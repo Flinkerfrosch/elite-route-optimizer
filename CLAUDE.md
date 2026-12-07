@@ -58,6 +58,19 @@ python stats.py --days 7
 (Downloads oder Projektordner) sowie Elite-Journals. Für Tests mit anderen Journals:
 Umgebungsvariable `ED_JOURNAL_DIR` setzen (alle drei Skripte beachten sie).
 
+## Spansh-Suche online (`exobio_core.py`, `optimizer.py --spansh`, GUI-Quelle „Spansh-Suche online“)
+
+Inoffizielle API der Spansh-Website, nur `urllib` (stdlib): `POST /api/bodies/search` mit
+`filters`, `sort`, `size` (500), `page` (ab 0) und `reference_coords` `{x,y,z}` (Dict! Liste wird
+ignoriert) bzw. `reference_system` (unbekannter Name → HTTP 400). `GET /api/bodies/search/recall/<ID>`
+liefert eine gespeicherte Suche. `count` ist bei 10.000 gekappt. Treffer haben immer
+`system_name`, `name`, `system_x/y/z`.
+- `SPANSH_DEFAULT_SEARCH`: eingebaute Filter des Nutzers (HMC, 11 dünne Atmosphären, ≤ 0,27 g).
+- `fetch_spansh_systems(search_url, coords, system, max_bodies, log, call=spansh_call)` →
+  `plan_route(systems=...)`; Log „Systeme in der Spansh-Suche: N“ statt „Systeme in CSV“.
+- `spansh_call` wandelt HTTP-/Netz-/Formatfehler in `ExobioError`; Tests übergeben `call=`
+  (erfundene Antworten, kein Netz) und `pause=0`. 1 s Pause zwischen Seiten.
+
 ## Architektur Route (`exobio_core.py`, aufgerufen von `optimizer.py`)
 
 `optimizer.py` erledigt Schritt 1 und die Ausgabe (`print_route`, `save_route`);
