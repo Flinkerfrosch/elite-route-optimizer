@@ -49,15 +49,90 @@ def journal_files(base):
     return sorted(base.glob("Journal.*.log"))
 
 
+def read_file_events(path):
+    """Alle Events einer Journal-Datei."""
+    with open(path, encoding="utf-8", errors="ignore") as f:
+        for line in f:
+            try:
+                yield json.loads(line)
+            except json.JSONDecodeError:
+                continue
+
+
 def read_events(base):
     """Alle Events aller Journal-Dateien in zeitlicher Reihenfolge."""
     for path in journal_files(base):
-        with open(path, encoding="utf-8", errors="ignore") as f:
-            for line in f:
-                try:
-                    yield json.loads(line)
-                except json.JSONDecodeError:
-                    continue
+        yield from read_file_events(path)
+
+
+def parse_lines(data):
+    """Bytes mit JSON-Zeilen -> Liste von Events (kaputte Zeilen werden uebersprungen)."""
+    events = []
+    for line in data.split(b"\n"):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            events.append(json.loads(line.decode("utf-8", errors="ignore")))
+        except json.JSONDecodeError:
+            continue
+    return events
+
+
+def complete_end(path):
+    """Byte-Position hinter dem letzten Zeilenumbruch (Ende der vollstaendigen Zeilen)."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+    except OSError:
+        return 0
+    return data.rfind(b"\n") + 1
+
+
+class JournalWatcher:
+    """Liest neue Events aus dem neuesten Journal, ab einer gemerkten Byte-Position.
+    poll() liefert nur vollstaendige Zeilen (mit Zeilenumbruch); eine halb geschriebene
+    Zeile bleibt liegen und kommt beim naechsten poll(). Legt Elite ein neues Journal an,
+    wird das alte zu Ende gelesen und dann gewechselt. Ohne path/offset: Start am Ende
+    des neuesten Journals (nur Neues)."""
+
+    def __init__(self, base=None, path=None, offset=None):
+        self.base = Path(base) if base is not None else journal_dir()
+        self.path = Path(path) if path is not None else None
+        if self.path is None:
+            files = journal_files(self.base) if self.base.is_dir() else []
+            if files:
+                self.path = files[-1]
+                if offset is None:
+                    offset = complete_end(self.path)
+        self.offset = offset or 0
+
+    def _read_new(self, final=False):
+        """Neue vollstaendige Zeilen der aktuellen Datei. final: Datei ist abgeschlossen,
+        auch eine letzte Zeile ohne Zeilenumbruch gilt."""
+        try:
+            with open(self.path, "rb") as f:
+                f.seek(0, 2)
+                if f.tell() < self.offset:
+                    self.offset = 0  # Datei wurde ersetzt/gekuerzt
+                f.seek(self.offset)
+                data = f.read()
+        except OSError:
+            return []
+        end = len(data) if final else data.rfind(b"\n") + 1
+        self.offset += end
+        return parse_lines(data[:end])
+
+    def poll(self):
+        files = journal_files(self.base) if self.base.is_dir() else []
+        newer = [f for f in files if self.path is None or f.name > self.path.name]
+        events = []
+        if self.path is not None:
+            events += self._read_new(final=bool(newer))
+        for i, f in enumerate(newer):
+            self.path, self.offset = f, 0
+            events += self._read_new(final=i < len(newer) - 1)
+        return events
 
 
 def parse_ts(s):
@@ -684,6 +759,7 @@ class OnhandTracker:
         self.body_names = {}              # (SystemAddress, BodyID) -> Koerpername
         self.cmdr = "?"
         self.last_ts = None
+        self.current_system = None        # letztes System aus FSDJump/Location/CarrierJump
 
     def feed(self, ev):
         etype = ev.get("event")
@@ -694,6 +770,7 @@ class OnhandTracker:
 
         elif etype in ("FSDJump", "Location", "CarrierJump") and "SystemAddress" in ev:
             self.system_names[ev["SystemAddress"]] = ev.get("StarSystem")
+            self.current_system = ev.get("StarSystem") or self.current_system
 
         elif etype in ("ApproachBody", "Touchdown", "Scan") and "BodyID" in ev:
             name = ev.get("Body") or ev.get("BodyName")
@@ -753,15 +830,26 @@ class OnhandTracker:
 SCAN_STAGE = {"Log": "1/3", "Sample": "2/3"}
 
 
-def compute_onhand(base=None):
-    """Spielt alle Journals ein. Rueckgabe: OnhandTracker."""
+def load_onhand(base=None):
+    """Spielt alle Journals ein. Rueckgabe: (OnhandTracker, JournalWatcher). Der Watcher
+    steht genau hinter dem Eingelesenen; seine poll()-Events gehen danach in tracker.feed."""
     base = Path(base) if base is not None else journal_dir()
     if not base.is_dir():
         raise ExobioError(f"Journal-Ordner nicht gefunden: {base}")
     tracker = OnhandTracker()
-    for ev in read_events(base):
+    files = journal_files(base)
+    for path in files[:-1]:
+        for ev in read_file_events(path):
+            tracker.feed(ev)
+    watcher = JournalWatcher(base, path=files[-1] if files else None, offset=0)
+    for ev in watcher.poll():
         tracker.feed(ev)
-    return tracker
+    return tracker, watcher
+
+
+def compute_onhand(base=None):
+    """Spielt alle Journals ein. Rueckgabe: OnhandTracker."""
+    return load_onhand(base)[0]
 
 
 # ----------------------------

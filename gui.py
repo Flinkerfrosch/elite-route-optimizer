@@ -26,6 +26,9 @@ import exobio_core as core
 APP_DIR = Path(__file__).resolve().parent
 SETTINGS_FILE = APP_DIR / "gui_settings.json"
 OWN_COORDS = "Eigene Koordinaten"
+MARK_DONE, MARK_HERE, MARK_NEXT = "\u2713", "\u25cf", "\u25ba"  # Haken, Punkt, Pfeil
+LIVE_INTERVAL_MS = 2000
+LIVE_REFRESH_EVENTS = {"Commander", "ScanOrganic", "SellOrganicData", "Died"}
 
 
 # ----------------------------
@@ -164,7 +167,7 @@ class RoutePanel(ttk.Frame):
         self.v_summary = tk.StringVar(value="")
         self.current_system = None  # aktuelle Position aus dem Journal (Name)
         self.last_selected = s.get("selected")  # zuletzt markiertes System (Name)
-        self.auto_selected = False  # Markierung vom Programm gesetzt, nicht vom Nutzer
+        self.progress_name = s.get("progress")  # letztes erreichtes System der Route (Name)
 
         self._build(targets)
         self._update_states()
@@ -276,6 +279,7 @@ class RoutePanel(ttk.Frame):
         ttk.Label(res, text="Doppelklick auf eine Zeile kopiert den Systemnamen.",
                   foreground="gray").pack(anchor="w")
         frame, self.tree = make_tree(res, [
+            ("st", "", 30, "center", False),
             ("nr", "Nr", 45, "e", False),
             ("system", "System", 260, "w", True),
             ("bodies", "Bodies", 60, "e", False),
@@ -350,9 +354,10 @@ class RoutePanel(ttk.Frame):
                        self._on_position, lambda msg: self.v_auto_pos.set("nicht lesbar"))
 
     def _on_position(self, pos):
-        self.v_auto_pos.set(pos["name"] if pos else "nicht gefunden (Elite schon gestartet?)")
-        self.current_system = pos["name"] if pos else None
-        self.mark_current()
+        if pos:
+            self.on_position(pos["name"])
+        else:
+            self.v_auto_pos.set("nicht gefunden (Elite schon gestartet?)")
 
     def _row_of(self, name):
         key = (name or "").lower()
@@ -361,20 +366,32 @@ class RoutePanel(ttk.Frame):
                 return i
         return None
 
-    def _auto_select(self, idx):
+    def _select(self, idx):
         self.tree.selection_set(str(idx))
         self.tree.see(str(idx))
-        self.auto_selected = True
 
-    def mark_current(self):
-        """Markiert das aktuelle System, falls es auf der Route liegt. "Naechstes System
-        kopieren" liefert dann das System danach. Eine Markierung des Nutzers bleibt;
-        liegt das System nicht auf der Route (z. B. Tankstopp nebenan), bleibt die alte."""
-        if self.tree.selection() and not self.auto_selected:
-            return
-        idx = self._row_of(self.current_system)
+    def on_position(self, name):
+        """Aktuelles System (beim Start oder live nach einem Sprung). Liegt es auf der Route,
+        wird es markiert und zum Fortschritt; "Naechstes System kopieren" liefert dann das
+        System danach. Liegt es nicht auf der Route (z. B. Tankstopp nebenan), bleiben
+        Markierung und Fortschritt, wie sie sind."""
+        self.current_system = name
+        self.v_auto_pos.set(name)
+        idx = self._row_of(name)
         if idx is not None:
-            self._auto_select(idx)
+            self.progress_name = self.rows[idx]["name"]
+            self._select(idx)
+        self._show_progress()
+
+    def _show_progress(self):
+        """Spalte Status: besucht / hier / naechstes Ziel."""
+        p = self._row_of(self.progress_name)
+        for i in range(len(self.rows)):
+            mark = ""
+            if p is not None:
+                mark = MARK_DONE if i < p else MARK_HERE if i == p else \
+                    MARK_NEXT if i == p + 1 else ""
+            self.tree.set(str(i), "st", mark)
 
     # --- Berechnen ---
     def collect_params(self):
@@ -479,6 +496,8 @@ class RoutePanel(ttk.Frame):
             return
         st = result["stats"]
         self.show_rows(core.route_rows(route))
+        self.progress_name = None
+        self._after_rows()
         self.v_summary.set(f"{len(route) - 1} Ziele, {st['length']:.0f} ly gesamt "
                            f"-> {os.path.basename(result['out'])}")
 
@@ -494,7 +513,14 @@ class RoutePanel(ttk.Frame):
             jump = "Start" if i == 0 and r["jump"] in (0, None) else fmt_num(r["jump"], 1)
             bodies = "" if not r["bodies"] else r["bodies"]
             self.tree.insert("", "end", iid=str(i),
-                             values=(i, r["name"], bodies, jump, r["body_names"]))
+                             values=("", i, r["name"], bodies, jump, r["body_names"]))
+
+    def _after_rows(self):
+        """Nach neuer Tabelle: aktuelles System markieren bzw. Fortschritt anzeigen."""
+        if self._row_of(self.current_system) is not None:
+            self.on_position(self.current_system)
+        else:
+            self._show_progress()
 
     def load_existing_route(self):
         out = self.v_out.get().strip() or "route.csv"
@@ -519,8 +545,8 @@ class RoutePanel(ttk.Frame):
         self.show_rows(rows)
         idx = self._row_of(self.last_selected)  # zuletzt markiertes System wiederherstellen
         if idx is not None:
-            self._auto_select(idx)
-        self.mark_current()
+            self._select(idx)
+        self._after_rows()
         self.v_summary.set(f"Geladen: {os.path.basename(path)} ({max(len(rows) - 1, 0)} Ziele)")
 
     def _selected_index(self):
@@ -551,7 +577,6 @@ class RoutePanel(ttk.Frame):
         self.clipboard_append(name)
         self.tree.selection_set(str(idx))
         self.tree.see(str(idx))
-        self.auto_selected = False
         self.last_selected = name
         self.app.status(f"In die Zwischenablage kopiert: {name}")
 
@@ -563,7 +588,7 @@ class RoutePanel(ttk.Frame):
             "target": self.v_target.get(), "target_xyz": [v.get() for v in self.v_target_xyz],
             "korridor": self.v_korridor.get(), "exclude": self.v_exclude.get(),
             "exclude_days": self.v_exclude_days.get(), "out": self.v_out.get(),
-            "selected": self._selected_name(),
+            "selected": self._selected_name(), "progress": self.progress_name,
         }
 
     def _selected_name(self):
@@ -579,6 +604,7 @@ class OnhandPanel(ttk.Frame):
         super().__init__(parent, padding=8)
         self.app = app
         self.loading = False
+        self.tracker = None
         self.v_head = tk.StringVar(value="")
         self.v_partial = tk.StringVar(value="")
 
@@ -615,7 +641,7 @@ class OnhandPanel(ttk.Frame):
         self.loading = True
         self.b_reload.configure(state="disabled")
         self.v_head.set("Lese alle Journals ...")
-        BackgroundTask(self, lambda log: core.compute_onhand(), self._on_loaded,
+        BackgroundTask(self, lambda log: core.load_onhand(), self._on_loaded,
                        self._on_error)
 
     def _on_error(self, msg):
@@ -623,9 +649,27 @@ class OnhandPanel(ttk.Frame):
         self.b_reload.configure(state="normal")
         self.v_head.set(f"FEHLER: {msg}")
 
-    def _on_loaded(self, tracker):
+    def _on_loaded(self, result):
+        """Alle Journals gelesen: Tracker uebernehmen, Watcher an das Fenster fuer Live."""
+        self.tracker, watcher = result
         self.loading = False
         self.b_reload.configure(state="normal")
+        self.refresh()
+        self.app.set_watcher(watcher, self.tracker.current_system)
+
+    def feed(self, events):
+        """Live-Events einspielen; Anzeige nur neu aufbauen, wenn sich Proben aendern."""
+        if self.tracker is None or self.loading:
+            return
+        for ev in events:
+            self.tracker.feed(ev)
+        if any(ev.get("event") in LIVE_REFRESH_EVENTS for ev in events):
+            self.refresh()
+
+    def refresh(self):
+        tracker = self.tracker
+        if tracker is None:
+            return
         samples = tracker.samples()
         last = (f" | letzter Journal-Eintrag {core.local_time(tracker.last_ts):%d.%m.%Y %H:%M}"
                 if tracker.last_ts else "")
@@ -766,8 +810,14 @@ class App(tk.Tk):
 
         # Statusleiste zuerst packen, damit sie beim Verkleinern sichtbar bleibt
         self.v_status = tk.StringVar(value="Bereit.")
-        ttk.Label(self, textvariable=self.v_status, relief="sunken", anchor="w",
-                  padding=(6, 2)).pack(fill="x", side="bottom", padx=6, pady=6)
+        self.v_live = tk.BooleanVar(value=self.settings.get("live", True))
+        self.watcher = None
+        bar = ttk.Frame(self)
+        bar.pack(fill="x", side="bottom", padx=6, pady=6)
+        ttk.Checkbutton(bar, text="Live (Journal beobachten)", variable=self.v_live,
+                        command=self._on_live_toggle).pack(side="right", padx=(8, 0))
+        ttk.Label(bar, textvariable=self.v_status, relief="sunken", anchor="w",
+                  padding=(6, 2)).pack(fill="x", side="left", expand=True)
 
         self.nb = ttk.Notebook(self)
         self.nb.pack(fill="both", expand=True, padx=6, pady=(6, 0))
@@ -785,14 +835,44 @@ class App(tk.Tk):
         # Journals im Hintergrund lesen, sobald das Fenster steht
         self.after(200, self.onhand.reload)
         self.after(300, self.stats.reload)
+        self.after(LIVE_INTERVAL_MS, self._live_tick)
 
     def status(self, text):
         self.v_status.set(f"{datetime.now():%H:%M:%S}  {text}")
+
+    # --- Live-Modus ---
+    def set_watcher(self, watcher, current_system):
+        """Proben-Reiter hat alle Journals gelesen; ab hier liest der Watcher nur Neues."""
+        self.watcher = watcher
+        if current_system:
+            self.route.on_position(current_system)
+
+    def _on_live_toggle(self):
+        self.status("Live an: Proben und Routenfortschritt folgen dem Journal."
+                    if self.v_live.get() else "Live aus.")
+
+    def _live_tick(self):
+        try:
+            if self.v_live.get() and self.watcher is not None and not self.onhand.loading:
+                self.live_events(self.watcher.poll())
+        finally:
+            self.after(LIVE_INTERVAL_MS, self._live_tick)
+
+    def live_events(self, events):
+        if not events:
+            return
+        self.onhand.feed(events)
+        jumps = [ev["StarSystem"] for ev in events
+                 if ev.get("event") in core.POSITION_EVENTS and ev.get("StarSystem")]
+        if jumps:
+            self.route.on_position(jumps[-1])
+            self.status(f"Live: angekommen in {jumps[-1]}")
 
     def save(self):
         self.settings["route"] = self.route.settings()
         self.settings["tab"] = self.TABS[self.nb.index(self.nb.select())]
         self.settings["geometry"] = self.geometry()
+        self.settings["live"] = self.v_live.get()
         save_settings(self.settings)
 
     def on_close(self):

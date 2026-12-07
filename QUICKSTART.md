@@ -14,6 +14,7 @@ Bei Fehlern → Fehlertabelle in der README.md.
 **Oberfläche:** `gui.bat` → Reiter „Route“ → „Route berechnen“. Die Route steht danach als
 Tabelle im Fenster und in `route.csv`. „Nächstes System kopieren“ → in der Galaxy Map Strg+V.
 Die Reiter „Proben an Bord“ und „Statistik“ ersetzen `onhand.bat` und `stats.bat`.
+Mit dem Haken „Live“ (unten rechts) folgt das Fenster deinen Sprüngen und Scans von selbst.
 
 **Ohne Oberfläche:** Doppelklick auf `route.bat`.
 

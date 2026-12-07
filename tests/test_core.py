@@ -425,6 +425,107 @@ class OnhandTrackerTest(unittest.TestCase):
                 core.compute_onhand(Path(d) / "fehlt")
 
 
+
+def append(path, text):
+    with open(path, "a", encoding="utf-8", newline="") as f:
+        f.write(text)
+
+
+def line(e):
+    return json.dumps(e) + "\r\n"  # Elite schreibt CRLF
+
+
+class JournalWatcherTest(unittest.TestCase):
+    J1 = "Journal.2026-01-01T100000.01.log"
+    J2 = "Journal.2026-01-01T120000.01.log"
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.d = Path(self.tmp.name)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def jump(self, n):
+        return ev(f"2026-01-01T10:{n:02d}:00Z", "FSDJump", StarSystem=f"Testsystem {n}",
+                  SystemAddress=n)
+
+    def systems(self, events):
+        return [e["StarSystem"] for e in events]
+
+    def test_start_am_ende_nur_neues(self):
+        path = write_journal(self.d, self.J1, [self.jump(1)])
+        w = core.JournalWatcher(self.d)
+        self.assertEqual(w.poll(), [])
+        append(path, line(self.jump(2)))
+        self.assertEqual(self.systems(w.poll()), ["Testsystem 2"])
+        self.assertEqual(w.poll(), [])
+
+    def test_halbe_zeile_erst_wenn_vollstaendig(self):
+        path = write_journal(self.d, self.J1, [])
+        w = core.JournalWatcher(self.d)
+        text = line(self.jump(1))
+        append(path, text[:15])
+        self.assertEqual(w.poll(), [])
+        append(path, text[15:-2])
+        self.assertEqual(w.poll(), [])
+        append(path, text[-2:] + line(self.jump(2)))
+        self.assertEqual(self.systems(w.poll()), ["Testsystem 1", "Testsystem 2"])
+
+    def test_start_mit_halber_zeile_am_ende(self):
+        path = write_journal(self.d, self.J1, [self.jump(1)])
+        text = line(self.jump(2))
+        append(path, text[:20])
+        w = core.JournalWatcher(self.d)  # steht hinter der letzten vollstaendigen Zeile
+        append(path, text[20:])
+        self.assertEqual(self.systems(w.poll()), ["Testsystem 2"])
+
+    def test_wechsel_auf_neues_journal(self):
+        p1 = write_journal(self.d, self.J1, [self.jump(1)])
+        w = core.JournalWatcher(self.d)
+        append(p1, line(self.jump(2)))
+        write_journal(self.d, self.J2, [self.jump(3)])
+        self.assertEqual(self.systems(w.poll()), ["Testsystem 2", "Testsystem 3"])
+        self.assertEqual(w.path.name, self.J2)
+        append(self.d / self.J2, line(self.jump(4)))
+        self.assertEqual(self.systems(w.poll()), ["Testsystem 4"])
+
+    def test_noch_kein_journal(self):
+        w = core.JournalWatcher(self.d)
+        self.assertEqual(w.poll(), [])
+        write_journal(self.d, self.J1, [self.jump(1)])
+        self.assertEqual(self.systems(w.poll()), ["Testsystem 1"])
+
+    def test_kaputte_zeile_wird_uebersprungen(self):
+        path = write_journal(self.d, self.J1, [])
+        w = core.JournalWatcher(self.d)
+        append(path, "kein json\r\n" + line(self.jump(1)))
+        self.assertEqual(self.systems(w.poll()), ["Testsystem 1"])
+
+    def test_load_onhand_nahtlos_live(self):
+        write_journal(self.d, self.J1, [ev("2026-01-01T10:00:00Z", "Commander", Name="TESTCMDR")])
+        p2 = write_journal(self.d, self.J2, [
+            self.jump(5),
+            ev("2026-01-01T12:01:00Z", "ScanOrganic", ScanType="Analyse",
+               Species="$Spec_A;", SystemAddress=5, Body=1)])
+        append(p2, line(ev("2026-01-01T12:02:00Z", "ScanOrganic", ScanType="Log",
+                           Species="$Spec_B;", SystemAddress=5, Body=1))[:30])
+        t, w = core.load_onhand(self.d)
+        self.assertEqual(t.cmdr, "TESTCMDR")
+        self.assertEqual(len(t.samples()), 1)
+        self.assertIsNone(t.partial_sample())
+        self.assertEqual(t.current_system, "Testsystem 5")
+        # Rest der halben Zeile kommt live dazu
+        rest = line(ev("2026-01-01T12:02:00Z", "ScanOrganic", ScanType="Log",
+                       Species="$Spec_B;", SystemAddress=5, Body=1))[30:]
+        append(p2, rest)
+        for e in w.poll():
+            t.feed(e)
+        partial = t.partial_sample()
+        assert partial is not None
+        self.assertEqual(partial["species"], "$Spec_B;")
+        self.assertEqual(w.poll(), [])
+
 class CollectStatsTest(unittest.TestCase):
     NOW = datetime(2026, 1, 10, 12, 0, 0, tzinfo=timezone.utc)
 

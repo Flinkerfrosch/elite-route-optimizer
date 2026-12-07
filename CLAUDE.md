@@ -18,6 +18,10 @@ Eine tkinter-GUI ist in Arbeit (Plan: Phasen 1a/1b Kern, 2a–2d GUI).
   (Route berechnen, alle Journals lesen, ~8 s) läuft über `BackgroundTask` im Thread; im
   Thread keine tkinter-Aufrufe, Ergebnisse per Queue + `after()`. Letzte Eingaben in
   `gui_settings.json` (ignoriert). Anzeige von Dateien nur als Dateiname (+ Ordnername), nie voller Pfad.
+  Live-Modus: `load_onhand()` liefert Tracker + `JournalWatcher`; `App._live_tick` ruft alle 2 s
+  `poll()` im GUI-Thread (nur neue Bytes, schnell) → `OnhandPanel.feed`, Positions-Events →
+  `RoutePanel.on_position` (Markierung + Statusspalte besucht/hier/nächstes; nicht auf der Route →
+  bleibt stehen). Markiertes System und Fortschritt stehen in den Einstellungen.
 - `*.bat`: Doppelklick-Starter mit festen Argumenten und `pause`; reichen `%*` durch
 - `tests/test_core.py`: `unittest`-Tests für den Kern
 
@@ -97,6 +101,11 @@ enthält den Startzeitpunkt, alphabetisch = chronologisch.
 - `OnhandTracker.feed(ev)` verarbeitet Events einzeln (auch live nutzbar), `compute_onhand()` spielt
   alle Journals ein: `ScanOrganic` mit `ScanType == "Analyse"` → Probe dazu; `SellOrganicData` entfernt
   die älteste passende Probe (Variante, sonst Spezies); `Died` leert alles. Getrennt pro Commander.
+- `JournalWatcher(base, path=None, offset=None).poll()`: neue Events des neuesten Journals ab
+  Byte-Offset; nur vollständige Zeilen (mit `\n`), der Rest kommt beim nächsten Aufruf. Neues
+  Journal → altes zu Ende lesen, dann wechseln. Ohne Angaben Start am Ende (nur Neues).
+  `load_onhand(base)` liest alle Journals und gibt `(tracker, watcher)` zurück, der Watcher steht
+  genau hinter dem Gelesenen; `compute_onhand()` = nur der Tracker.
 - `collect_stats(base, days, now=None)`: eine Journal-Datei = eine Session; aktive Zeit = Summe
   der Event-Abstände, gekappt auf `AFK_CAP_S` (600 s). `now` fixiert das Zeitfenster (Tests).
 

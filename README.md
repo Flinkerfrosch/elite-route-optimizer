@@ -45,6 +45,12 @@ Ziel in die Zwischenablage, Doppelklick auf eine Zeile kopiert genau dieses Syst
 „Route laden …“ zeigt eine vorhandene `route.csv` an. Die Reiter „Proben an Bord“ und
 „Statistik“ entsprechen `onhand.py` und `stats.py`.
 
+**Live** (Haken unten rechts, Standard an): Das Fenster liest das Journal mit. Nach jedem Sprung
+wird das aktuelle System in der Route markiert (✓ besucht, ● hier, ► nächstes Ziel), und
+„Nächstes System kopieren“ liefert das Ziel danach. Ein Sprung neben die Route (z. B. zum Tanken)
+ändert nichts. Proben an Bord und die angefangene Probe aktualisieren sich bei jedem Scan und
+Verkauf von selbst; die Statistik bleibt beim Knopf „Aktualisieren“.
+
 Ohne Oberfläche: **Doppelklick auf `route.bat`** (bzw. `python optimizer.py` ohne Argumente).
 Dann wird der neueste Spansh-Export gesucht (Downloads + Projektordner) und die aktuelle
 Position aus den Elite-Journals gelesen. Manuell geht weiterhin:
