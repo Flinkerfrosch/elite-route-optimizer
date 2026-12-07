@@ -38,7 +38,14 @@ mindestens 2 Kandidaten-Planeten, berechnet eine kurze Route ab deiner Position
 
 ## Schritt 2: Route berechnen
 
-Am einfachsten: **Doppelklick auf `route.bat`** (bzw. `python optimizer.py` ohne Argumente).
+**Mit Oberfläche: Doppelklick auf `gui.bat`.** Reiter „Route“: Export und Position werden
+automatisch gefunden, Einstellungen wie unten per Klick, „Route berechnen“ schreibt `route.csv`
+und zeigt die Route als Tabelle. „Nächstes System kopieren“ legt bei jedem Klick das nächste
+Ziel in die Zwischenablage, Doppelklick auf eine Zeile kopiert genau dieses System.
+„Route laden …“ zeigt eine vorhandene `route.csv` an. Die Reiter „Proben an Bord“ und
+„Statistik“ entsprechen `onhand.py` und `stats.py`.
+
+Ohne Oberfläche: **Doppelklick auf `route.bat`** (bzw. `python optimizer.py` ohne Argumente).
 Dann wird der neueste Spansh-Export gesucht (Downloads + Projektordner) und die aktuelle
 Position aus den Elite-Journals gelesen. Manuell geht weiterhin:
 
@@ -135,6 +142,8 @@ python optimizer.py --ziel Colonia --korridor 300 --out route_korridor.csv
 
 | Datei | Zweck |
 |---|---|
+| `gui.py` / `gui.bat` | Oberfläche: Route berechnen/laden, Systeme kopieren, Proben, Statistik (Doppelklick auf `gui.bat`) |
+| `gui_settings.json` | Letzte Eingaben und Fenstergröße der Oberfläche; kann gelöscht werden |
 | `optimizer.py` | Das Skript (Filter + Routing + Export) |
 | `exobio_core.py` | Gemeinsame Logik aller Skripte (und der geplanten GUI); muss neben den Skripten liegen |
 | `tests/` | Automatische Tests mit erfundenen Daten: `python -m unittest discover tests` |

@@ -217,6 +217,7 @@ class PlanRouteTest(unittest.TestCase):
         self.assertEqual(Path(path).name, "route_coords.json")
         core.write_route_coords(path, res["route"], target)
         data = core.load_route_coords(path)
+        assert data is not None
         self.assertEqual(data["target"], target)
         self.assertEqual([s["name"] for s in data["systems"]], self.names(res["route"]))
         self.assertEqual(data["systems"][1]["x"], res["route"][1]["x"])
@@ -239,6 +240,27 @@ class PlanRouteTest(unittest.TestCase):
             rows = list(csv.DictReader(f))
         self.assertEqual([r["System Name"] for r in rows], self.names(res["route"]))
         self.assertEqual(rows[0]["Jump Distance (LY)"], "0")
+
+    def test_read_route_round_trip(self):
+        res, _ = self.plan(min_bodies=1)
+        out = str(self.dir / "route.csv")
+        core.write_route(out, res["route"])
+        self.assertEqual(core.read_route(out), core.route_rows(res["route"]))
+        txt = str(self.dir / "route.txt")
+        core.write_route(txt, res["route"])
+        self.assertEqual([r["name"] for r in core.read_route(txt)], self.names(res["route"]))
+
+    def test_read_route_fehler(self):
+        with self.assertRaises(core.ExobioError):
+            core.read_route(str(self.dir / "fehlt.csv"))
+        # Spansh-Export statt Route (hat ebenfalls 'System Name')
+        with self.assertRaises(core.ExobioError) as cm:
+            core.read_route(str(self.csv))
+        self.assertIn("Spansh-Export", str(cm.exception))
+        bad = self.dir / "noroute.csv"
+        write_csv(bad, [[1, 2]], header=("Foo", "Bar"))
+        with self.assertRaises(core.ExobioError):
+            core.read_route(str(bad))
 
 
 class VisitedSystemsTest(unittest.TestCase):
@@ -298,6 +320,7 @@ class OptimizerCliTest(unittest.TestCase):
             self.assertEqual(header, ["System Name", "Bodies", "Jump Distance (LY)",
                                       "Body Names"])
             data = core.load_route_coords(Path(d) / "route_coords.json")
+            assert data is not None
             self.assertEqual([s["name"] for s in data["systems"]],
                              ["Startkoordinaten", "Testsystem A", "Testsystem B"])
 
@@ -317,7 +340,9 @@ class OnhandTrackerTest(unittest.TestCase):
 
     def test_analyse_und_angefangen(self):
         self.scan("2026-01-01T10:01:00Z", "Log")
-        self.assertEqual(self.t.partial_sample()["step"], "Log")
+        p = self.t.partial_sample()
+        assert p is not None
+        self.assertEqual(p["step"], "Log")
         self.assertEqual(self.t.samples(), [])
         self.scan("2026-01-01T10:02:00Z", "Sample")
         self.scan("2026-01-01T10:03:00Z", "Analyse")

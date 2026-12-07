@@ -13,6 +13,11 @@ Eine tkinter-GUI ist in Arbeit (Plan: Phasen 1a/1b Kern, 2a–2d GUI).
 - `onhand.py`: aktuell mitgeführte, unverkaufte Proben (Bestand über alle Journals)
 - `stats.py`: Session-Statistik (Proben/h, Sprünge, Verkäufe, Credits/h)
 - Die drei Skripte sind nur Kommandozeilen-Hüllen (argparse + Ausgabe) um `exobio_core`.
+- `gui.py` / `gui.bat`: tkinter-Oberfläche mit Reitern Route / Proben an Bord / Statistik
+  (`RoutePanel`, `OnhandPanel`, `StatsPanel` bekommen beliebige Eltern-Frames). Langsames
+  (Route berechnen, alle Journals lesen, ~8 s) läuft über `BackgroundTask` im Thread; im
+  Thread keine tkinter-Aufrufe, Ergebnisse per Queue + `after()`. Letzte Eingaben in
+  `gui_settings.json` (ignoriert). Anzeige von Dateien nur als Dateiname (+ Ordnername), nie voller Pfad.
 - `*.bat`: Doppelklick-Starter mit festen Argumenten und `pause`; reichen `%*` durch
 - `tests/test_core.py`: `unittest`-Tests für den Kern
 
@@ -80,6 +85,8 @@ wird `edsm_cache.json` geladen und gespeichert.
    (SpanshRouter); Koordinaten für die Karte schreibt `optimizer.py` per `write_route_coords`
    nach `coords_path_for(out)` = `<Routendatei>_coords.json` (`load_route_coords` liest sie).
    CSV-Lesefehler (fehlt, nicht lesbar) → `ExobioError` mit Dateiname, nie mit Pfad.
+   `route_rows(route)` liefert die Tabellenzeilen (auch für `write_route`), `read_route(path)`
+   liest eine gespeicherte Route wieder ein und lehnt den Spansh-Export ab (hat eine Body-Spalte).
 
 Knoten sind dicts mit `name`, `bodies`, `body_names`, `x/y/z`; `dist()` arbeitet direkt darauf.
 
@@ -98,6 +105,7 @@ enthält den Startzeitpunkt, alphabetisch = chronologisch.
 - Sprache Deutsch. In `.py`-Dateien Kommentare und Ausgaben ohne Umlaute (`ae`, `ue`, `ss`);
   in `.md` mit Umlauten. Fehlermeldungen beginnen mit `FEHLER:`, Hinweise mit `HINWEIS:`, nach stderr.
 - Zeilenenden per `.gitattributes`: `.bat` CRLF, `.py`/`.md` LF.
-- Daten bleiben lokal und sind ignoriert: `*.csv`, `route*.txt`, `*_coords.json`, `edsm_cache.json`.
+- Daten bleiben lokal und sind ignoriert: `*.csv`, `route*.txt`, `*_coords.json`, `edsm_cache.json`,
+  `gui_settings.json`.
 - Commit-Nachrichten kurz und auf Deutsch. Neue Nutzerfunktionen kurz in README (Dateitabelle)
   und QUICKSTART nachziehen.

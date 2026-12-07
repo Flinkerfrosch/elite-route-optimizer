@@ -9,7 +9,13 @@ Bei Fehlern → Fehlertabelle in der README.md.
 - **Spalten X, Y, Z mit exportieren** (vor dem Download prüfen)
 - Einfach herunterladen — die Datei kann im Downloads-Ordner bleiben
 
-## 2. Route erstellen: Doppelklick auf `route.bat`
+## 2. Route erstellen: Doppelklick auf `gui.bat` (oder `route.bat`)
+
+**Oberfläche:** `gui.bat` → Reiter „Route“ → „Route berechnen“. Die Route steht danach als
+Tabelle im Fenster und in `route.csv`. „Nächstes System kopieren“ → in der Galaxy Map Strg+V.
+Die Reiter „Proben an Bord“ und „Statistik“ ersetzen `onhand.bat` und `stats.bat`.
+
+**Ohne Oberfläche:** Doppelklick auf `route.bat`.
 
 Das Skript findet den neuesten Spansh-Export automatisch (Downloads + Projektordner),
 liest deine aktuelle Position aus den Elite-Journal-Dateien und schreibt `route.csv`.

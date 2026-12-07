@@ -538,20 +538,74 @@ def plan_route(csv_path, start=None, start_coords=None, auto_start=None, min_bod
     return result
 
 
+ROUTE_COLUMNS = ["System Name", "Bodies", "Jump Distance (LY)", "Body Names"]
+
+
+def route_rows(route):
+    """Tabellenzeilen einer berechneten Route, wie sie in route.csv stehen:
+    [{"name", "bodies", "jump", "body_names"}], jump in ly (Start = 0)."""
+    rows = []
+    for i, n in enumerate(route):
+        jump = round(dist(route[i - 1], n), 2) if i > 0 else 0
+        rows.append({"name": n["name"], "bodies": n["bodies"], "jump": jump,
+                     "body_names": ", ".join(n.get("body_names", []))})
+    return rows
+
+
 def write_route(path, route):
     if path.lower().endswith(".csv"):
         # Format kompatibel zum EDMC-Plugin 'Spansh Router':
         # erwartet mindestens eine Spalte 'System Name'
         with open(path, "w", newline="", encoding="utf-8") as f:
             w = csv.writer(f)
-            w.writerow(["System Name", "Bodies", "Jump Distance (LY)", "Body Names"])
-            for i, n in enumerate(route):
-                jump = round(dist(route[i - 1], n), 2) if i > 0 else 0
-                w.writerow([n["name"], n["bodies"], jump,
-                            ", ".join(n.get("body_names", []))])
+            w.writerow(ROUTE_COLUMNS)
+            for r in route_rows(route):
+                w.writerow([r["name"], r["bodies"], r["jump"], r["body_names"]])
     else:
         with open(path, "w", encoding="utf-8") as f:
             f.write("\n".join(n["name"] for n in route) + "\n")
+
+
+def read_route(path):
+    """Liest eine gespeicherte Route (route.csv oder Namensliste .txt) wieder ein.
+    Rueckgabe: Zeilen wie route_rows(); fehlende Werte sind None bzw. ''."""
+    name = os.path.basename(path)
+    try:
+        with open(path, newline="", encoding="utf-8-sig") as f:
+            text = f.read()
+    except FileNotFoundError:
+        raise ExobioError(f"Routendatei nicht gefunden: {name}") from None
+    except (OSError, UnicodeDecodeError) as e:
+        raise ExobioError(f"Routendatei nicht lesbar: {name} ({e})") from None
+
+    if not str(path).lower().endswith(".csv"):
+        return [{"name": ln.strip(), "bodies": None, "jump": None, "body_names": ""}
+                for ln in text.splitlines() if ln.strip()]
+
+    reader = csv.DictReader(text.splitlines())
+    if pick_col(reader.fieldnames or [], BODY_COLS):
+        # Eine Route hat 'Body Names', der Spansh-Export eine Spalte pro Body
+        raise ExobioError(f"{name} ist ein Spansh-Export (Rohdaten), keine berechnete Route.")
+    if "System Name" not in (reader.fieldnames or []):
+        raise ExobioError(f"Keine Spalte 'System Name' in {name} - ist das eine Route "
+                          f"(und nicht der Spansh-Export)?")
+
+    def num(value, conv):
+        try:
+            return conv(value)
+        except (TypeError, ValueError):
+            return None
+
+    rows = []
+    for r in reader:
+        sysname = (r.get("System Name") or "").strip()
+        if not sysname:
+            continue
+        rows.append({"name": sysname,
+                     "bodies": num(r.get("Bodies"), int),
+                     "jump": num(r.get("Jump Distance (LY)"), float),
+                     "body_names": r.get("Body Names") or ""})
+    return rows
 
 
 def save_route(path, route, log=default_log):
