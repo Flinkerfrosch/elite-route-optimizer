@@ -696,5 +696,98 @@ class SpanshTest(unittest.TestCase):
         self.assertIn("Systeme in der Spansh-Suche: 5", log.out)
 
 
+class SurfaceNavTest(unittest.TestCase):
+    R = 1_000_000.0  # erfundener Planetenradius in m
+
+    def test_bearing_cardinal(self):
+        self.assertAlmostEqual(core.bearing_deg(0, 0, 1, 0), 0.0)
+        self.assertAlmostEqual(core.bearing_deg(0, 0, 0, 1), 90.0)
+        self.assertAlmostEqual(core.bearing_deg(0, 0, -1, 0), 180.0)
+        self.assertAlmostEqual(core.bearing_deg(0, 0, 0, -1), 270.0)
+
+    def test_distance(self):
+        quarter = core.surface_distance(0, 0, 0, 90, self.R)
+        self.assertAlmostEqual(quarter, self.R * 3.141592653589793 / 2, places=3)
+        self.assertAlmostEqual(core.surface_distance(10, 20, 10, 20, self.R), 0.0)
+        # ueber die Datumsgrenze: 179 -> -179 sind 2 Grad, nicht 358
+        self.assertAlmostEqual(core.surface_distance(0, 179, 0, -179, self.R),
+                               core.surface_distance(0, 0, 0, 2, self.R), places=3)
+
+    def test_turn_angle(self):
+        self.assertEqual(core.turn_angle(90, 0), 90)
+        self.assertEqual(core.turn_angle(0, 90), -90)
+        self.assertEqual(core.turn_angle(10, 350), 20)
+        self.assertEqual(core.turn_angle(350, 10), -20)
+
+    def test_parse_latlon(self):
+        self.assertEqual(core.parse_latlon("-12.3456, 45.6789"), (-12.3456, 45.6789))
+        self.assertEqual(core.parse_latlon("-12,3456 45,6789"), (-12.3456, 45.6789))
+        self.assertEqual(core.parse_latlon("  3.746   78.68 "), (3.746, 78.68))
+        self.assertEqual(core.parse_latlon("-1.9216 / -145.70"), (-1.9216, -145.7))
+        for bad in ("", "12", "1 2 3", "95, 10", "10, 181"):
+            with self.assertRaises(core.ExobioError):
+                core.parse_latlon(bad)
+
+    def test_norm_body(self):
+        self.assertEqual(core.norm_body("Testsystem AB-C d1-2 C1A"),
+                         core.norm_body("Testsystem AB-C d1-2 C 1 a"))
+        self.assertTrue(all(s["body"] and s["name"] for s in core.BUILTIN_SPOTS))
+
+    def test_surface_position_and_status_file(self):
+        self.assertIsNone(core.surface_position({"Flags": 0}))  # im All, keine Breite/Laenge
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(core.read_status(d))  # Datei fehlt
+            status = {"timestamp": "2026-12-08T20:00:00Z", "event": "Status",
+                      "Latitude": 1.5, "Longitude": -2.5, "Heading": 45, "Altitude": 1200,
+                      "BodyName": "Testsystem A 1 a", "PlanetRadius": self.R}
+            Path(d, "Status.json").write_text(json.dumps(status), encoding="utf-8")
+            pos = core.surface_position(core.read_status(d))
+            assert pos is not None
+            self.assertEqual((pos["lat"], pos["lon"], pos["heading"], pos["alt"]),
+                             (1.5, -2.5, 45.0, 1200.0))
+            Path(d, "Status.json").write_text("{halb geschrie", encoding="utf-8")
+            self.assertIsNone(core.read_status(d))
+
+    def test_nav_info(self):
+        pos = {"body": "Testsystem A 1 a", "lat": 0.0, "lon": 0.0, "alt": 1000.0,
+               "heading": 0.0, "radius": self.R}
+        info = core.nav_info(pos, {"lat": 0.0, "lon": 0.1, "body": "Testsystem A 1A"})
+        self.assertAlmostEqual(info["bearing"], 90.0)
+        self.assertAlmostEqual(info["turn"], 90.0)
+        self.assertFalse(info["other_body"])
+        self.assertGreater(info["distance"], 1000)
+        self.assertGreater(info["sink"], 0)
+        info = core.nav_info({**pos, "heading": None, "radius": None},
+                             {"lat": 1.0, "lon": 0.0, "body": "Testsystem B 2"})
+        self.assertIsNone(info["turn"])
+        self.assertIsNone(info["distance"])
+        self.assertTrue(info["other_body"])
+
+    def test_approach_eta(self):
+        tr = core.ApproachTracker(window_s=5.0)
+        self.assertIsNone(tr.eta())
+        for i in range(11):  # 100 m/s aufs Ziel zu, alle 0,5 s
+            tr.feed(i * 0.5, 10000 - i * 50)
+        speed, eta = tr.speed(), tr.eta()
+        assert speed is not None and eta is not None
+        self.assertAlmostEqual(speed, 100.0)
+        self.assertAlmostEqual(eta, 95.0)
+        tr.reset()
+        for i in range(5):  # entfernt sich -> keine Ankunftszeit
+            tr.feed(i, 1000 + i * 10)
+        self.assertIsNone(tr.eta())
+        tr.reset()
+        tr.feed(0, 500)
+        tr.feed(0.5, 400)  # zu kurz gemessen
+        self.assertIsNone(tr.eta())
+
+    def test_formats(self):
+        self.assertEqual(core.fmt_distance(850), "850 m")
+        self.assertEqual(core.fmt_distance(1234), "1.23 km")
+        self.assertEqual(core.fmt_distance(123456), "123.5 km")
+        self.assertEqual(core.fmt_duration(83), "1:23")
+        self.assertEqual(core.fmt_duration(3725), "1:02:05")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -19,7 +19,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -1125,3 +1125,153 @@ def collect_stats(base=None, days=7, now=None):
 
     totals["n_samples"] = sum(totals["samples"].values())
     return {"sessions": sessions, "totals": totals}
+
+
+# ----------------------------
+# OBERFLAECHEN-NAVIGATION (Status.json)
+# ----------------------------
+STATUS_FILE = "Status.json"
+
+# Eingebaute Ziele (Materialfundorte, vom Nutzer geprueft). Body-Namen im Spielformat.
+BUILTIN_SPOTS = [
+    {"body": "HIP 36601 C 1 a", "lat": -21.4863, "lon": 168.77, "name": "Polonium"},
+    {"body": "HIP 36601 C 1 d", "lat": -24.6, "lon": 105.35, "name": "Ruthenium"},
+    {"body": "HIP 36601 C 3 b", "lat": 67.00, "lon": 131.75, "name": "Tellurium"},
+    {"body": "HIP 36601 C 5 a", "lat": 3.746, "lon": 78.68, "name": "Technetium"},
+    {"body": "Outotz LS-K d8-3 B 5 a", "lat": -1.9216, "lon": -145.70, "name": "Yttrium"},
+    {"body": "Outotz LS-K d8-3 B 5 c", "lat": -62.4905, "lon": 80.24, "name": "Antimony"},
+    {"body": "HR 3230 3 a a", "lat": 45.66, "lon": -30.49, "name": "Selenium"},
+]
+
+_NUMBER_RE = re.compile(r"[-+]?\d+(?:[.,]\d+)?")
+
+
+def norm_body(name):
+    """Body-Namen vergleichbar machen: 'HIP 36601 C1A' == 'HIP 36601 C 1 a'."""
+    return "".join((name or "").split()).lower()
+
+
+def read_status(base=None):
+    """Status.json als dict; None, wenn nicht lesbar (Elite schreibt sie evtl. gerade neu)."""
+    try:
+        with open(Path(base or journal_dir()) / STATUS_FILE, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def surface_position(status):
+    """Position auf einem Planeten aus Status.json, None wenn nicht am Planeten.
+    Hoehe und Radius in Metern; heading/radius koennen None sein."""
+    if not status or "Latitude" not in status or "Longitude" not in status:
+        return None
+    try:
+        return {
+            "body": status.get("BodyName") or "",
+            "lat": float(status["Latitude"]),
+            "lon": float(status["Longitude"]),
+            "alt": float(status.get("Altitude") or 0),
+            "heading": float(status["Heading"]) if status.get("Heading") is not None else None,
+            "radius": float(status["PlanetRadius"]) if status.get("PlanetRadius") else None,
+        }
+    except (TypeError, ValueError):
+        return None
+
+
+def parse_latlon(text):
+    """'-12.3456, 45.6789', '-12,3456 45,6789' oder '-12.3 / 45.6' -> (Breite, Laenge)."""
+    nums = _NUMBER_RE.findall(text or "")
+    if len(nums) != 2:
+        raise ExobioError(f"Koordinaten: zwei Zahlen erwartet (Breite, Laenge), nicht '{text}'.")
+    lat, lon = (float(n.replace(",", ".")) for n in nums)
+    if not -90 <= lat <= 90:
+        raise ExobioError(f"Koordinaten: Breite {lat} liegt nicht zwischen -90 und 90.")
+    if not -180 <= lon <= 180:
+        raise ExobioError(f"Koordinaten: Laenge {lon} liegt nicht zwischen -180 und 180.")
+    return lat, lon
+
+
+def bearing_deg(lat1, lon1, lat2, lon2):
+    """Kurs von Punkt 1 nach Punkt 2 in Grad (0 = Norden, 90 = Osten), wie der Kompass im Spiel."""
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dl = math.radians(lon2 - lon1)
+    x = math.sin(dl) * math.cos(p2)
+    y = math.cos(p1) * math.sin(p2) - math.sin(p1) * math.cos(p2) * math.cos(dl)
+    return math.degrees(math.atan2(x, y)) % 360
+
+
+def surface_distance(lat1, lon1, lat2, lon2, radius):
+    """Entfernung ueber die Oberflaeche (Grosskreis) in der Einheit von radius."""
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * radius * math.asin(math.sqrt(min(1.0, a)))
+
+
+def turn_angle(bearing, heading):
+    """Wie weit drehen: positiv = rechts, negativ = links, -180 bis 180."""
+    return (bearing - heading + 180) % 360 - 180
+
+
+def nav_info(pos, target):
+    """Richtung und Entfernung von pos (surface_position) zu target {lat, lon, body}."""
+    brg = bearing_deg(pos["lat"], pos["lon"], target["lat"], target["lon"])
+    dist_m = None
+    if pos.get("radius"):
+        dist_m = surface_distance(pos["lat"], pos["lon"], target["lat"], target["lon"],
+                                  pos["radius"])
+    turn = turn_angle(brg, pos["heading"]) if pos.get("heading") is not None else None
+    sink = None
+    if dist_m and pos["alt"] > 0:
+        sink = math.degrees(math.atan2(pos["alt"], dist_m))
+    other = bool(target.get("body")) and norm_body(target["body"]) != norm_body(pos["body"])
+    return {"bearing": brg, "distance": dist_m, "turn": turn, "sink": sink,
+            "other_body": other}
+
+
+class ApproachTracker:
+    """Ankunftszeit aus der Abnahme der Entfernung zum Ziel, gemittelt ueber window_s Sekunden.
+    Elite schreibt keine Geschwindigkeit; so zaehlt nur, was tatsaechlich aufs Ziel zu geht."""
+
+    def __init__(self, window_s=5.0, min_span_s=1.5, min_speed=1.0):
+        self.window_s, self.min_span_s, self.min_speed = window_s, min_span_s, min_speed
+        self.samples = deque()  # (Zeit s, Entfernung m)
+
+    def reset(self):
+        self.samples.clear()
+
+    def feed(self, t, distance):
+        self.samples.append((t, distance))
+        while len(self.samples) > 2 and t - self.samples[1][0] >= self.window_s:
+            self.samples.popleft()
+
+    def speed(self):
+        """Annaeherung in m/s (negativ = entfernt sich), None bei zu wenig Daten."""
+        if len(self.samples) < 2:
+            return None
+        (t0, d0), (t1, d1) = self.samples[0], self.samples[-1]
+        if t1 - t0 < self.min_span_s:
+            return None
+        return (d0 - d1) / (t1 - t0)
+
+    def eta(self):
+        """Sekunden bis zum Ziel, None wenn man sich nicht (schnell genug) naehert."""
+        v = self.speed()
+        if v is None or v < self.min_speed:
+            return None
+        return self.samples[-1][1] / v
+
+
+def fmt_distance(m):
+    if m < 1000:
+        return f"{m:.0f} m"
+    if m < 10000:
+        return f"{m / 1000:.2f} km"
+    return f"{m / 1000:.1f} km"
+
+
+def fmt_duration(s):
+    s = int(round(s))
+    h, rest = divmod(s, 3600)
+    return f"{h}:{rest // 60:02d}:{rest % 60:02d}" if h else f"{rest // 60}:{rest % 60:02d}"

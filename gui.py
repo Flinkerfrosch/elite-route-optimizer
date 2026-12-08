@@ -2,7 +2,8 @@
 """
 Oberflaeche fuer die Exobiologie-Tools (tkinter, nur Standardbibliothek).
 
-Drei Reiter: Route (optimizer), Proben (onhand), Statistik (stats).
+Reiter: Route + Einstellungen (optimizer), Proben (onhand), Statistik (stats),
+Koordinaten (Ziel auf einem Planeten anfliegen, Overlay), Meldungen.
 Die Logik steckt in exobio_core.py; hier nur Eingaben und Anzeige.
 Langsame Arbeit (Route berechnen, alle Journals lesen) laeuft in einem
 Hintergrund-Thread, damit das Fenster bedienbar bleibt.
@@ -11,15 +12,17 @@ Start: Doppelklick auf gui.bat (ohne Konsolenfenster) oder python gui.py
 """
 
 import json
+import math
 import os
 import queue
 import threading
+import time
 import traceback
 from datetime import datetime
 from pathlib import Path
 
 import tkinter as tk
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import exobio_core as core
 
@@ -29,6 +32,7 @@ OWN_COORDS = "Eigene Koordinaten"
 ERROR_COLOR = "#b00020"
 MARK_DONE, MARK_HERE, MARK_NEXT = "\u2713", "\u25cf", "\u25ba"  # Haken, Punkt, Pfeil
 LIVE_INTERVAL_MS = 2000
+NAV_INTERVAL_MS = 250  # Status.json lesen (nur bei Overlay an oder Reiter Koordinaten offen)
 LIVE_REFRESH_EVENTS = {"Commander", "ScanOrganic", "SellOrganicData", "Died"}
 
 
@@ -904,10 +908,382 @@ class MessagesPanel(ttk.Frame):
 
 
 # ----------------------------
+# Reiter: Koordinaten (Ziel auf einem Planeten anfliegen)
+# ----------------------------
+def turn_text(turn):
+    if turn is None:
+        return ""
+    if abs(turn) < 3:
+        return "geradeaus"
+    return f"{abs(turn):.0f}° {'rechts' if turn > 0 else 'links'}"
+
+
+class NavPanel(ttk.Frame):
+    """Ziel eingeben oder aus der Liste waehlen; liest Status.json und zeigt Kurs/Entfernung,
+    auf Wunsch im durchsichtigen Overlay ueber dem Spiel."""
+
+    def __init__(self, parent, app):
+        super().__init__(parent, padding=8)
+        self.app = app
+        s = app.settings.get("nav", {})
+        self.target = s.get("target")  # {"lat", "lon", "body", "name"} oder None
+        self.spots = [p for p in s.get("spots", []) if isinstance(p, dict)]
+        self.overlay_pos = s.get("overlay_pos")
+        self.overlay = None
+        self.pos = None
+        self.tracker = core.ApproachTracker()
+        self._last_body = None
+        self._row_spots = {}
+
+        self.v_here = tk.StringVar(value="Position: noch nicht gelesen")
+        self.v_entry = tk.StringVar(value=s.get("entry", ""))
+        self.v_target = tk.StringVar()
+        self.v_nav = tk.StringVar()
+        self.v_overlay = tk.BooleanVar(value=False)
+        self.v_move = tk.BooleanVar(value=False)
+
+        ttk.Label(self, textvariable=self.v_here, wraplength=460, justify="left").pack(
+            anchor="w")
+
+        ttk.Label(self, text="Ziel", font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(10, 2))
+        row = ttk.Frame(self)
+        row.pack(fill="x")
+        ttk.Label(row, text="Breite, Laenge:").pack(side="left")
+        self.e_entry = ttk.Entry(row, textvariable=self.v_entry, width=22)
+        self.e_entry.pack(side="left", padx=4)
+        self.e_entry.bind("<Return>", lambda e: self.set_from_entry())
+        ttk.Button(row, text="Einfuegen", command=self.paste_entry).pack(side="left")
+        ttk.Button(row, text="Setzen", command=self.set_from_entry).pack(side="left", padx=(4, 0))
+        ttk.Label(self, textvariable=self.v_target, wraplength=460, justify="left").pack(
+            anchor="w", pady=(4, 0))
+        ttk.Label(self, textvariable=self.v_nav, font=("Segoe UI", 10, "bold"),
+                  wraplength=460, justify="left").pack(anchor="w", pady=(2, 0))
+
+        row = ttk.Frame(self)
+        row.pack(fill="x", pady=(8, 0))
+        ttk.Checkbutton(row, text="Overlay ueber dem Spiel", variable=self.v_overlay,
+                        command=self._toggle_overlay).pack(side="left")
+        ttk.Checkbutton(row, text="Overlay verschieben", variable=self.v_move,
+                        command=self._toggle_move).pack(side="left", padx=(12, 0))
+
+        ttk.Label(self, text="Gespeicherte Punkte (aktueller Planet oben)",
+                  font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(12, 2))
+        row = ttk.Frame(self)
+        row.pack(fill="x", pady=(0, 4))
+        ttk.Button(row, text="Als Ziel", command=self.target_from_list).pack(side="left")
+        ttk.Button(row, text="Position merken ...", command=self.remember).pack(
+            side="left", padx=4)
+        ttk.Button(row, text="Loeschen", command=self.delete_spot).pack(side="left")
+        frame, self.tree = make_tree(self, [
+            ("name", "Name", 110, "w", False),
+            ("body", "Body", 170, "w", True),
+            ("lat", "Breite", 70, "e", False),
+            ("lon", "Laenge", 70, "e", False),
+        ])
+        frame.pack(fill="both", expand=True)
+        self.tree.tag_configure("here", font=("Segoe UI", 9, "bold"))
+        self.tree.bind("<Double-1>", lambda e: self.target_from_list())
+
+        self._show_target()
+        self._fill_tree()
+        self.after(NAV_INTERVAL_MS, self._tick)
+
+    # --- Ziel ---
+    def paste_entry(self):
+        try:
+            self.v_entry.set(self.clipboard_get().strip())
+        except tk.TclError:
+            self.app.status("Zwischenablage ist leer.")
+            return
+        self.set_from_entry()
+
+    def set_from_entry(self):
+        try:
+            lat, lon = core.parse_latlon(self.v_entry.get())
+        except core.ExobioError as e:
+            self.app.status(f"FEHLER: {e}")
+            self._show_target()
+            self.v_target.set(f"FEHLER: {e}\n{self.v_target.get()} (unveraendert)")
+            return
+        body = self.pos["body"] if self.pos else ""
+        self.set_target({"lat": lat, "lon": lon, "body": body, "name": "Eingabe"})
+
+    def set_target(self, target):
+        self.target = target
+        self.tracker.reset()
+        self._show_target()
+        self._update_nav()
+        self.app.status(f"Ziel gesetzt: {self.v_target.get()}")
+
+    def _show_target(self):
+        t = self.target
+        if not t:
+            self.v_target.set("Kein Ziel gesetzt.")
+            return
+        where = f", {t['body']}" if t.get("body") else ""
+        self.v_target.set(f"Ziel: {t.get('name') or 'Punkt'}{where} "
+                          f"({t['lat']:.4f}, {t['lon']:.4f})")
+
+    # --- Liste ---
+    def _all_spots(self):
+        return ([dict(p, builtin=True) for p in core.BUILTIN_SPOTS]
+                + [dict(p, builtin=False) for p in self.spots])
+
+    def _fill_tree(self):
+        here = core.norm_body(self.pos["body"]) if self.pos else None
+        spots = self._all_spots()
+        spots.sort(key=lambda p: core.norm_body(p["body"]) != here)  # stabil: Reihenfolge bleibt
+        self.tree.delete(*self.tree.get_children())
+        self._row_spots = {}
+        for p in spots:
+            tags = ("here",) if core.norm_body(p["body"]) == here else ()
+            iid = self.tree.insert("", "end", tags=tags, values=(
+                p["name"], p["body"], f"{p['lat']:.4f}", f"{p['lon']:.4f}"))
+            self._row_spots[iid] = p
+
+    def _selected_spot(self):
+        sel = self.tree.selection()
+        return self._row_spots.get(sel[0]) if sel else None
+
+    def target_from_list(self):
+        p = self._selected_spot()
+        if p is None:
+            self.app.status("Erst einen Punkt in der Liste waehlen.")
+            return
+        self.set_target({k: p[k] for k in ("lat", "lon", "body", "name")})
+
+    def remember(self):
+        pos = self.pos
+        if pos is None:
+            self.app.status("Keine Planetenposition: erst auf/ueber einem Planeten sein.")
+            return
+        name = simpledialog.askstring("Position merken", f"Name fuer den Punkt auf {pos['body']}:",
+                                      initialvalue=f"Punkt {len(self.spots) + 1}", parent=self)
+        if not name:
+            return
+        self.spots.append({"body": pos["body"], "lat": round(pos["lat"], 4),
+                           "lon": round(pos["lon"], 4), "name": name.strip()})
+        self._fill_tree()
+        self.app.status(f"Gemerkt: {name.strip()} auf {pos['body']}")
+
+    def delete_spot(self):
+        p = self._selected_spot()
+        if p is None:
+            self.app.status("Erst einen Punkt in der Liste waehlen.")
+            return
+        if p["builtin"]:
+            self.app.status("Eingebaute Punkte lassen sich nicht loeschen.")
+            return
+        self.spots = [s for s in self.spots
+                      if (s["body"], s["lat"], s["lon"], s["name"])
+                      != (p["body"], p["lat"], p["lon"], p["name"])]
+        self._fill_tree()
+
+    # --- Live ---
+    def _active(self):
+        return self.v_overlay.get() or self.app.nb.select() == str(self)
+
+    def _tick(self):
+        try:
+            if self._active():
+                self.poll()
+        finally:
+            self.after(NAV_INTERVAL_MS, self._tick)
+
+    def poll(self, status=None, now=None):
+        """Status.json lesen (Tests uebergeben status/now) und Anzeige aktualisieren."""
+        if status is None:
+            status = core.read_status()
+            if status is None:
+                return  # Datei fehlt oder wird gerade geschrieben: alten Stand behalten
+        self.pos = core.surface_position(status)
+        body = self.pos["body"] if self.pos else None
+        if body != self._last_body:
+            self._last_body = body
+            self.tracker.reset()
+            self._fill_tree()
+        if self.pos:
+            p = self.pos
+            alt = f" | Hoehe {core.fmt_distance(p['alt'])}" if p["alt"] else ""
+            self.v_here.set(f"Hier: {p['body'] or '?'} ({p['lat']:.4f}, {p['lon']:.4f}){alt}")
+        else:
+            self.v_here.set("Hier: keine Planetenposition (nicht in der Naehe eines Planeten)")
+        self._update_nav(time.monotonic() if now is None else now)
+
+    def _update_nav(self, now=None):
+        info, eta = None, None
+        if self.target and self.pos:
+            info = core.nav_info(self.pos, self.target)
+            if info["distance"] is not None and now is not None:
+                self.tracker.feed(now, info["distance"])
+                eta = self.tracker.eta()
+        self.v_nav.set(self._nav_text(info, eta))
+        if self.overlay is not None:
+            self.overlay.draw(info, eta, self._overlay_hint(info))
+
+    def _overlay_hint(self, info):
+        if not self.target:
+            return "Kein Ziel"
+        if not self.pos:
+            return "Keine Planetenposition"
+        if info and info["other_body"]:
+            return f"Ziel liegt auf {self.target['body']}"
+        return ""
+
+    def _nav_text(self, info, eta):
+        hint = self._overlay_hint(info)
+        if info is None or (hint and not info["other_body"]):
+            return hint
+        parts = []
+        if info["distance"] is not None:
+            parts.append(core.fmt_distance(info["distance"]))
+        parts.append(f"Kurs {info['bearing']:.0f}°")
+        if info["turn"] is not None:
+            parts.append(turn_text(info["turn"]))
+        if eta is not None:
+            parts.append(f"Ankunft in {core.fmt_duration(eta)}")
+        if info["sink"] is not None:
+            parts.append(f"Sinkwinkel {info['sink']:.0f}°")
+        text = " | ".join(parts)
+        return f"{hint}\n{text}" if hint else text
+
+    # --- Overlay ---
+    def _toggle_overlay(self):
+        if self.v_overlay.get():
+            self.overlay = NavOverlay(self.app, self.overlay_pos, self._overlay_moved)
+            self.overlay.set_movable(self.v_move.get())
+            self.poll()
+            self._update_nav()
+        elif self.overlay is not None:
+            self.overlay.destroy()
+            self.overlay = None
+
+    def _toggle_move(self):
+        if self.overlay is not None:
+            self.overlay.set_movable(self.v_move.get())
+        elif self.v_move.get():
+            self.app.status("Erst das Overlay einschalten, dann verschieben.")
+
+    def _overlay_moved(self, x, y):
+        self.overlay_pos = [x, y]
+
+    def settings(self):
+        return {"target": self.target, "spots": self.spots, "entry": self.v_entry.get(),
+                "overlay_pos": self.overlay_pos}
+
+
+class NavOverlay(tk.Toplevel):
+    """Randloses, durchsichtiges Fenster ueber dem Spiel: Pfeil zum Ziel + Text.
+    Nur Pfeil und Schrift sind sichtbar; Mausklicks gehen durch (ausser beim Verschieben)."""
+
+    W, H = 240, 260
+    KEY = "#010101"      # diese Farbe wird durchsichtig
+    HUD = "#ff8c00"      # Orange wie das Elite-HUD
+    SHADOW = "#000000"
+    MOVE_BG = "#303030"
+
+    def __init__(self, master, pos, on_moved):
+        super().__init__(master)
+        self.on_moved = on_moved
+        self.movable = False
+        self._drag = None
+        self.overrideredirect(True)
+        self.attributes("-topmost", True)
+        self.configure(bg=self.KEY)
+        self.attributes("-transparentcolor", self.KEY)
+        self.canvas = tk.Canvas(self, width=self.W, height=self.H, bg=self.KEY,
+                                highlightthickness=0)
+        self.canvas.pack()
+        if pos and len(pos) == 2:
+            x, y = int(pos[0]), int(pos[1])
+        else:
+            x, y = (self.winfo_screenwidth() - self.W) // 2, 140
+        self.geometry(f"{self.W}x{self.H}+{x}+{y}")
+        self.canvas.bind("<ButtonPress-1>", self._press)
+        self.canvas.bind("<B1-Motion>", self._motion)
+        self.canvas.bind("<ButtonRelease-1>", self._release)
+        self.update_idletasks()
+        self._last = (None, None, "Kein Ziel")
+        self.draw(None, None, "Kein Ziel")
+
+    # --- Klick-durchlaessig (nur Windows) ---
+    def _set_click_through(self, on):
+        if os.name != "nt":
+            return
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            hwnd = int(self.wm_frame(), 16)
+            GWL_EXSTYLE = -20
+            WS_EX_LAYERED, WS_EX_TRANSPARENT = 0x80000, 0x20
+            WS_EX_TOOLWINDOW, WS_EX_NOACTIVATE = 0x80, 0x08000000
+            style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+            style |= WS_EX_LAYERED | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE
+            style = style | WS_EX_TRANSPARENT if on else style & ~WS_EX_TRANSPARENT
+            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style)
+        except (OSError, AttributeError, ValueError):
+            pass  # dann eben nicht klick-durchlaessig
+
+    def set_movable(self, movable):
+        self.movable = movable
+        self._set_click_through(not movable)
+        self.draw(*self._last)
+
+    def _press(self, event):
+        if self.movable:
+            self._drag = (event.x_root - self.winfo_x(), event.y_root - self.winfo_y())
+
+    def _motion(self, event):
+        if self._drag:
+            self.geometry(f"+{event.x_root - self._drag[0]}+{event.y_root - self._drag[1]}")
+
+    def _release(self, event):
+        if self._drag:
+            self._drag = None
+            self.on_moved(self.winfo_x(), self.winfo_y())
+
+    # --- Zeichnen ---
+    def _text(self, x, y, text, size, bold=False):
+        font = ("Segoe UI", size, "bold" if bold else "normal")
+        for dx, dy in ((-1, -1), (1, -1), (-1, 1), (1, 1), (2, 2)):  # dunkler Rand, lesbar auf hellem Grund
+            self.canvas.create_text(x + dx, y + dy, text=text, fill=self.SHADOW, font=font)
+        self.canvas.create_text(x, y, text=text, fill=self.HUD, font=font)
+
+    def draw(self, info, eta, hint):
+        self._last = (info, eta, hint)
+        c = self.canvas
+        c.delete("all")
+        if self.movable:
+            c.create_rectangle(1, 1, self.W - 2, self.H - 2, fill=self.MOVE_BG,
+                               outline=self.HUD, dash=(4, 3))
+            self._text(self.W // 2, self.H - 12, "ziehen zum Verschieben", 9)
+        cx, cy, r = self.W // 2, 95, 58
+        y = 172
+        if info is not None and info["turn"] is not None:
+            a = math.radians(info["turn"])
+            pts = []
+            for px, py in ((0, -r), (r * 0.55, r * 0.6), (0, r * 0.25), (-r * 0.55, r * 0.6)):
+                pts += [cx + px * math.cos(a) - py * math.sin(a),
+                        cy + px * math.sin(a) + py * math.cos(a)]
+            c.create_polygon(pts, fill=self.HUD, outline=self.SHADOW, width=2)
+        if info is not None:
+            if info["distance"] is not None:
+                self._text(cx, y, core.fmt_distance(info["distance"]), 18, bold=True)
+            line = f"Kurs {info['bearing']:.0f}°"
+            if eta is not None:
+                line += f"   Ankunft {core.fmt_duration(eta)}"
+            self._text(cx, y + 28, line, 11, bold=True)
+            if info["sink"] is not None:
+                self._text(cx, y + 50, f"Sinkwinkel {info['sink']:.0f}°", 10)
+        if hint:
+            self._text(cx, 20 if info is not None else cy, hint, 10, bold=True)
+
+
+# ----------------------------
 # Hauptfenster
 # ----------------------------
 class App(tk.Tk):
-    TABS = ("route", "einstellungen", "proben", "statistik", "meldungen")
+    TABS = ("route", "einstellungen", "proben", "statistik", "koordinaten", "meldungen")
 
     def __init__(self):
         super().__init__()
@@ -939,10 +1315,12 @@ class App(tk.Tk):
         self.route = RoutePanel(self.nb, self)
         self.onhand = OnhandPanel(self.nb, self)
         self.stats = StatsPanel(self.nb, self)
+        self.nav = NavPanel(self.nb, self)
         self.nb.add(self.route, text="Route")
         self.nb.add(self.route.settings_page, text="Einstellungen")
         self.nb.add(self.onhand, text="Proben an Bord")
         self.nb.add(self.stats, text="Statistik")
+        self.nb.add(self.nav, text="Koordinaten")
         self.nb.add(self.messages, text="Meldungen")
         tab = self.settings.get("tab", "route")
         if tab in self.TABS:
@@ -990,6 +1368,7 @@ class App(tk.Tk):
 
     def save(self):
         self.settings["route"] = self.route.settings()
+        self.settings["nav"] = self.nav.settings()
         self.settings["tab"] = self.TABS[self.nb.index(self.nb.select())]
         self.settings["geometry"] = self.geometry()
         self.settings["live"] = self.v_live.get()

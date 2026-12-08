@@ -181,8 +181,8 @@ fliegen willst. Nicht beides gleichzeitig nutzen, sonst kopieren beide.
 
 | Datei | Zweck |
 |---|---|
-| `gui.py` / `gui.bat` | Oberfläche: Route berechnen/laden, Systeme kopieren, Proben, Statistik (Doppelklick auf `gui.bat`) |
-| `gui_settings.json` | Letzte Eingaben und Fenstergröße der Oberfläche; kann gelöscht werden |
+| `gui.py` / `gui.bat` | Oberfläche: Route berechnen/laden, Systeme kopieren, Proben, Statistik, Koordinaten-Navigation mit Overlay (Doppelklick auf `gui.bat`) |
+| `gui_settings.json` | Letzte Eingaben, Fenstergröße und eigene gemerkte Punkte der Oberfläche; Löschen entfernt auch die gemerkten Punkte |
 | `optimizer.py` | Das Skript (Filter + Routing + Export) |
 | `exobio_core.py` | Gemeinsame Logik aller Skripte (und der geplanten GUI); muss neben den Skripten liegen |
 | `tests/` | Automatische Tests mit erfundenen Daten: `python -m unittest discover tests` |
@@ -208,6 +208,25 @@ In der Oberfläche: Reiter „Proben an Bord“. Im Terminal: `python onhand.py 
 Zeigt die fertig analysierten, noch nicht verkauften Proben: Anzahl pro Art/Variante,
 Liste mit Uhrzeit (Ortszeit) und Körper, plus eine angefangene Probe (1/3, 2/3).
 Liest alle Journals: Analyse = dazu, Verkauf bei Vista Genomics = weg, Tod = alles weg.
+
+## Koordinaten auf einem Planeten anfliegen (Reiter „Koordinaten“)
+
+Für exakte Punkte auf einem Planeten, z. B. Materialfundorte. Ziel als „Breite, Länge“
+eingeben (oder „Einfügen“ aus der Zwischenablage, Komma oder Punkt als Dezimalzeichen) oder
+in der Liste doppelklicken. Die Liste enthält eingebaute Materialfundorte und eigene Punkte
+(„Position merken …“ speichert die aktuelle Stelle); Punkte auf dem aktuellen Planeten stehen
+fett oben.
+
+Das Fenster liest dafür `Status.json` im Journal-Ordner (Breite, Länge, Höhe, Kurs,
+Planetenradius) und zeigt Entfernung, Kurs (wie der Kompass im Spiel), wie weit nach
+links/rechts zu drehen ist, den Sinkwinkel und eine geschätzte Ankunftszeit. Elite schreibt keine
+Geschwindigkeit; die Ankunftszeit kommt daraus, wie schnell die Entfernung in den letzten
+Sekunden geschrumpft ist, und verschwindet, wenn du dich nicht näherst.
+
+„Overlay über dem Spiel“ öffnet ein durchsichtiges Fenster mit Pfeil (zeigt in Flugrichtung
+= geradeaus), Entfernung, Kurs und Ankunftszeit. Mausklicks gehen hindurch. Zum Verschieben
+„Overlay verschieben“ anhaken, ziehen, Haken wieder raus; die Position bleibt gespeichert.
+Funktioniert im rahmenlosen Fenstermodus, nicht im exklusiven Vollbild.
 
 ## Session-Statistik: `stats.py`
 

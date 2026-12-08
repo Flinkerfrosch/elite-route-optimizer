@@ -29,6 +29,12 @@ Tankstopp daneben. Aufhören geht jederzeit, der Fortschritt bleibt gespeichert.
 
 Die Reiter „Proben an Bord“ und „Statistik“ zeigen, was du dabei hast und wie es läuft.
 
+## Punkt auf einem Planeten anfliegen
+
+Reiter „Koordinaten“: „Breite, Länge“ eingeben und „Setzen“ (oder einen Punkt aus der Liste
+doppelklicken), dann „Overlay über dem Spiel“ anhaken. Der Pfeil zeigt, wohin du drehen musst
+(oben = geradeaus), darunter Entfernung, Kurs und geschätzte Ankunftszeit.
+
 ## Ohne Oberfläche (Terminal)
 
 ```powershell
