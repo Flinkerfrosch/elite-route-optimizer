@@ -17,7 +17,7 @@ Hauptweg ist die tkinter-Oberfläche `gui.py`.
   Statistik / Meldungen (`RoutePanel`, `OnhandPanel`, `StatsPanel`, `MessagesPanel` bekommen
   beliebige Eltern-Frames). `RoutePanel` baut zwei Seiten: `_build_flight` = Reiter Route
   (Flugansicht: Knöpfe oben, Rest Tabelle, schmal ziehbar bis ~480 px) und `_build_settings` =
-  `settings_page` für den Reiter Einstellungen (einspaltig). Reiter Karte (`RouteMap`, Canvas,
+  `settings_page` für den Reiter Einstellungen (einspaltig, oben Routenart Exo / Ziel-Route). Reiter Karte (`RouteMap`, Canvas,
   wird vor `RoutePanel` erzeugt): `set_route(rows, coords_path)` liest `_coords.json` über
   `core.match_route_coords`, zeichnet X/Z (Norden = +Z), Fortschritt/Markierung kommen aus
   `RoutePanel` (`_show_progress` und Tabellenauswahl rufen `map.redraw()`, das nur im sichtbaren
@@ -101,6 +101,24 @@ liefert eine gespeicherte Suche. `count` ist bei 10.000 gekappt. Treffer haben i
 - `KNOWN_TARGETS` enthält auch Sol (0, 0, 0).
 - `spansh_call` wandelt HTTP-/Netz-/Formatfehler in `ExobioError`; Tests übergeben `call=`
   (erfundene Antworten, kein Netz) und `pause=0`. 1 s Pause zwischen Seiten.
+
+## Galaxy Plotter (`exobio_core.py`, nur GUI: Routenart „Ziel-Route“)
+
+- Schiff: `latest_loadout(base)` (letztes `Loadout` im neuesten Journal) → `ship_from_loadout(ev)`
+  wie Spanshs `readLoadout`: FSD aus Slot `FrameShiftDrive` per Item-Symbol in `FSD_DATA`
+  (Standard + SCO inkl. MkII), Engineering-Modifier `FSDOptimalMass`/`MaxFuelPerJump`
+  überschreiben, Tank `FuelCapacity.Main`/`Reserve`, `base_mass` = `UnladenMass` + Reserve,
+  `range_boost` aus `GFSB_BOOST`. `max_jump_range(ship)` muss zu `MaxJumpRange` passen.
+  `ShipName`/`ShipIdent` nie übernehmen, senden oder speichern.
+- `spansh_galaxy_route(source, destination, ship, options, log, call=spansh_call, pause, timeout_s,
+  clock)`: **Formular**-POST `/api/generic/route` (`spansh_call(..., form=...)`) → `{"job"}`, dann
+  `GET /api/results/<job>` bis `status` `ok`/`error`. Unbekanntes System → HTTP 400 mit Text,
+  übersetzt über `SPANSH_ERRORS`. Knoten wie bei `plan_route`, `body_names` = Hinweise
+  (Neutronenstern, FSD-Injektion, tanken), `bodies` = 0.
+- GUI: `RoutePanel.v_kind` „exo“/„plotter“ blendet `_exo_rows`/`_plot_rows` um; Ergebnis nach
+  `APP_DIR/PLOTTER_FILE` (`route_plotter.csv`) + Koordinatendatei, `route_file` merkt die zuletzt
+  gezeigte Route. Spalte „Body-Namen“ heißt bei der Plotter-Datei „Hinweis“.
+- Tests: `make_loadout()` (erfundenes Loadout) und `FakePlotter` statt Netz.
 
 ## Architektur Route (`exobio_core.py`, aufgerufen von `optimizer.py`)
 

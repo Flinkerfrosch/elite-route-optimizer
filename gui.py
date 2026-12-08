@@ -285,12 +285,22 @@ class RoutePanel(ttk.Frame):
         self.last_selected = s.get("selected")  # zuletzt markiertes System (Name)
         self.progress_name = s.get("progress")  # letztes erreichtes System der Route (Name)
         self.v_autocopy = tk.BooleanVar(value=s.get("autocopy", True))
+        # Routenart und Galaxy Plotter
+        self.v_kind = tk.StringVar(value=s.get("kind", "exo"))
+        self.v_plot_target = tk.StringVar(value=s.get("plot_target", "Colonia"))
+        self.v_plot_neutron = tk.BooleanVar(value=s.get("plot_neutron", True))
+        self.v_plot_refuel = tk.BooleanVar(value=s.get("plot_refuel", True))
+        self.v_plot_inject = tk.BooleanVar(value=s.get("plot_inject", False))
+        self.v_plot_secondary = tk.BooleanVar(value=s.get("plot_secondary", False))
+        self.v_ship = tk.StringVar(value="(wird gelesen ...)")
+        self.route_file = s.get("route_file")  # zuletzt angezeigte Routendatei
 
         self._build(targets, parent)
         self._update_states()
         self.find_csv()
         self.read_position()
         self.load_existing_route()
+        self.after(600, self.refresh_ship)
 
     # --- Aufbau ---
     def _build(self, targets, notebook):
@@ -305,18 +315,52 @@ class RoutePanel(ttk.Frame):
         form.columnconfigure(1, weight=1)
         IND = (22, 0)  # Einrueckung unter einem Auswahlknopf
         r = 0
+        # Zeilen nur fuer eine Routenart; _update_states blendet die andere Gruppe aus
+        self._exo_rows, self._plot_rows = [], []
+        group = None
 
         def head(text):
             nonlocal r
-            ttk.Label(form, text=text, font=("TkDefaultFont", 9, "bold")).grid(
-                row=r, column=0, columnspan=2, sticky="w", pady=(10 if r else 0, 2))
+            w = ttk.Label(form, text=text, font=("TkDefaultFont", 9, "bold"))
+            w.grid(row=r, column=0, columnspan=2, sticky="w", pady=(10 if r else 0, 2))
+            if group is not None:
+                group.append(w)
             r += 1
 
         def line(widget, pady: "int | tuple[int, int]" = 1, **kw):
             nonlocal r
             widget.grid(row=r, column=0, columnspan=2, sticky="w", pady=pady, **kw)
+            if group is not None:
+                group.append(widget)
             r += 1
             return widget
+
+        f = line(ttk.Frame(form))  # Routenart (ohne Ueberschrift, spart Hoehe)
+        ttk.Radiobutton(f, text="Exo-Route (Spansh-Bodies)", value="exo", variable=self.v_kind,
+                        command=self._update_states).pack(side="left")
+        ttk.Radiobutton(f, text="Ziel-Route (Galaxy Plotter)", value="plotter",
+                        variable=self.v_kind, command=self._update_states).pack(
+            side="left", padx=(12, 0))
+
+        head("Start")
+        f = line(ttk.Frame(form))
+        ttk.Radiobutton(f, text="Aktuelle Position:", value="auto", variable=self.v_start_mode,
+                        command=self._update_states).pack(side="left")
+        ttk.Label(f, textvariable=self.v_auto_pos).pack(side="left", padx=(4, 0))
+        f = line(ttk.Frame(form))
+        ttk.Radiobutton(f, text="System:", value="name", variable=self.v_start_mode,
+                        command=self._update_states).pack(side="left")
+        self.e_start_name = ttk.Entry(f, textvariable=self.v_start_name, width=34)
+        self.e_start_name.pack(side="left", padx=(4, 0))
+        group = self._exo_rows  # Galaxy Plotter braucht einen Systemnamen
+        line(ttk.Radiobutton(form, text="Koordinaten X / Y / Z:", value="coords",
+                             variable=self.v_start_mode, command=self._update_states))
+        f = line(ttk.Frame(form), padx=IND)
+        self.e_start_xyz = []
+        for v in self.v_start_xyz:
+            e = ttk.Entry(f, textvariable=v, width=11)
+            e.pack(side="left", padx=(0, 4))
+            self.e_start_xyz.append(e)
 
         head("Quelle")
         line(ttk.Radiobutton(form, text="Spansh-Suche online", value="spansh",
@@ -343,25 +387,6 @@ class RoutePanel(ttk.Frame):
         self.b_choose_csv = ttk.Button(f, text="Datei waehlen ...", command=self.choose_csv)
         self.b_choose_csv.pack(side="left", padx=(4, 0))
         line(ttk.Label(form, textvariable=self.v_csv_label), padx=IND)
-
-        head("Start")
-        f = line(ttk.Frame(form))
-        ttk.Radiobutton(f, text="Aktuelle Position:", value="auto", variable=self.v_start_mode,
-                        command=self._update_states).pack(side="left")
-        ttk.Label(f, textvariable=self.v_auto_pos).pack(side="left", padx=(4, 0))
-        f = line(ttk.Frame(form))
-        ttk.Radiobutton(f, text="System:", value="name", variable=self.v_start_mode,
-                        command=self._update_states).pack(side="left")
-        self.e_start_name = ttk.Entry(f, textvariable=self.v_start_name, width=34)
-        self.e_start_name.pack(side="left", padx=(4, 0))
-        line(ttk.Radiobutton(form, text="Koordinaten X / Y / Z:", value="coords",
-                             variable=self.v_start_mode, command=self._update_states))
-        f = line(ttk.Frame(form), padx=IND)
-        self.e_start_xyz = []
-        for v in self.v_start_xyz:
-            e = ttk.Entry(f, textvariable=v, width=11)
-            e.pack(side="left", padx=(0, 4))
-            self.e_start_xyz.append(e)
 
         head("Ziele")
         f = line(ttk.Frame(form))
@@ -397,11 +422,31 @@ class RoutePanel(ttk.Frame):
         self.s_exclude_days.pack(side="left", padx=4)
         ttk.Label(f, text="Tage").pack(side="left")
 
-        head("Ausgabe")
-        f = line(ttk.Frame(form))
-        ttk.Label(f, text="Datei:").pack(side="left")
+        f = line(ttk.Frame(form), pady=(8, 1))
+        ttk.Label(f, text="Ausgabedatei:").pack(side="left")
         ttk.Entry(f, textvariable=self.v_out, width=30).pack(side="left", padx=(4, 0))
 
+        group = self._plot_rows
+        head("Ziel")
+        f = line(ttk.Frame(form))
+        ttk.Label(f, text="System:").pack(side="left")
+        self.c_plot_target = ttk.Combobox(f, textvariable=self.v_plot_target, width=32,
+                                          values=[t.title() for t in core.KNOWN_TARGETS])
+        self.c_plot_target.pack(side="left", padx=(4, 0))
+        head("Schiff (aus dem Journal)")
+        f = line(ttk.Frame(form))
+        ttk.Button(f, text="Neu lesen", command=self.refresh_ship).pack(side="left")
+        ttk.Label(f, textvariable=self.v_ship).pack(side="left", padx=(8, 0))
+        head("Optionen")
+        for text, var in (("Neutronensterne nutzen (Boost)", self.v_plot_neutron),
+                          ("An jedem Scoop-Stern tanken", self.v_plot_refuel),
+                          ("FSD-Injektionen nutzen", self.v_plot_inject),
+                          ("Sekundaersterne meiden", self.v_plot_secondary)):
+            line(ttk.Checkbutton(form, text=text, variable=var))
+        line(ttk.Label(form, text="Spansh rechnet die Route; das dauert Sekunden bis Minuten.",
+                       style="Hint.TLabel"), pady=(6, 1))
+
+        group = None
         line(ttk.Button(form, text="Route berechnen", command=self.compute_from_settings),
              pady=(14, 0))
 
@@ -443,6 +488,19 @@ class RoutePanel(ttk.Frame):
         self.compute()
 
     def _update_states(self):
+        plotter = self.v_kind.get() == "plotter"
+        for w in self._exo_rows:
+            if plotter:
+                w.grid_remove()
+            else:
+                w.grid()
+        for w in self._plot_rows:
+            if plotter:
+                w.grid()
+            else:
+                w.grid_remove()
+        if plotter and self.v_start_mode.get() == "coords":
+            self.v_start_mode.set("auto")  # Galaxy Plotter braucht einen Systemnamen
         online = self.v_source.get() == "spansh"
         for w in (self.s_max_bodies, self.e_spansh_url, self.c_pre_odyssey):
             w.configure(state="normal" if online else "disabled")
@@ -651,18 +709,69 @@ class RoutePanel(ttk.Frame):
         return result
 
     def compute(self):
+        """Berechnet die Route der gewaehlten Routenart (Exo oder Galaxy Plotter)."""
         if self.busy:
             return
         self.clear_log()
+        plotter = self.v_kind.get() == "plotter"
         try:
-            params = self.collect_params()
+            params = self.collect_plot_params() if plotter else self.collect_params()
         except core.ExobioError as e:
             self.log(f"FEHLER: {e}", err=True)
             return
         self.app.save()
         self._set_busy(True)
-        BackgroundTask(self, lambda log: self._compute_job(params, log),
+        job = self._plot_job if plotter else self._compute_job
+        BackgroundTask(self, lambda log: job(params, log),
                        self._on_computed, self._on_compute_error, self.log)
+
+    # --- Galaxy Plotter ---
+    def collect_plot_params(self):
+        dest = self.v_plot_target.get().strip()
+        if not dest:
+            raise core.ExobioError("Galaxy Plotter: bitte ein Zielsystem eingeben.")
+        start = None
+        if self.v_start_mode.get() == "name":
+            start = self.v_start_name.get().strip()
+            if not start:
+                raise core.ExobioError("Startsystem: bitte einen Namen eingeben.")
+        return {"start": start, "destination": dest,
+                "options": {"use_supercharge": self.v_plot_neutron.get(),
+                            "refuel_every_scoopable": self.v_plot_refuel.get(),
+                            "use_injections": self.v_plot_inject.get(),
+                            "exclude_secondary": self.v_plot_secondary.get()}}
+
+    @staticmethod
+    def _plot_job(p, log):
+        """Laeuft im Hintergrund-Thread: keine tkinter-Aufrufe!"""
+        start = p["start"]
+        if start is None:
+            pos = core.find_current_position()
+            if pos is None:
+                raise core.ExobioError("Position nicht aus Journal lesbar. Alternative: "
+                                       "Start als System angeben.")
+            start = pos["name"]
+        ship = core.ship_from_loadout(core.latest_loadout())
+        log(f"Schiff aus dem Journal: {ship['ship']}, Sprungweite "
+            f"{core.max_jump_range(ship):.1f} ly")
+        route = core.spansh_galaxy_route(start, p["destination"], ship, p["options"], log=log)
+        out = core.save_route(str(APP_DIR / core.PLOTTER_FILE), route, log)
+        log(f"Route geschrieben nach: {os.path.basename(out)}")
+        try:
+            core.write_route_coords(core.coords_path_for(out), route)
+        except OSError as e:
+            log(f"Koordinatendatei nicht geschrieben ({e.strerror}).", err=True)
+        return {"route": route, "out": out, "kind": "plotter",
+                "stats": {"length": core.total_length(route)}}
+
+    def refresh_ship(self, loadout=None):
+        """Schiffsanzeige aus dem letzten Loadout (oder einem Live-Event) aktualisieren."""
+        try:
+            ship = core.ship_from_loadout(loadout or core.latest_loadout())
+        except core.ExobioError as e:
+            self.v_ship.set(str(e))
+            return
+        self.v_ship.set(f"{ship['ship']}, Sprungweite {core.max_jump_range(ship):.1f} ly")
 
     def _set_busy(self, busy):
         self.busy = busy
@@ -686,12 +795,17 @@ class RoutePanel(ttk.Frame):
                                "Ausgabedatei unveraendert.")
             return
         st = result["stats"]
+        self.route_file = result["out"]
         self.show_rows(core.route_rows(route))
         self.progress_name = None
         self.app.map.set_route(self.rows, core.coords_path_for(result["out"]))
         self._after_rows()
-        self.v_summary.set(f"{len(route) - 1} Ziele, {st['length']:.0f} ly gesamt "
-                           f"-> {os.path.basename(result['out'])}")
+        if result.get("kind") == "plotter":
+            self.v_summary.set(f"Galaxy Plotter: {len(route) - 1} Spruenge, "
+                               f"{st['length']:.0f} ly -> {os.path.basename(result['out'])}")
+        else:
+            self.v_summary.set(f"{len(route) - 1} Ziele, {st['length']:.0f} ly gesamt "
+                               f"-> {os.path.basename(result['out'])}")
 
     def _on_compute_error(self, msg):
         self._set_busy(False)
@@ -700,6 +814,8 @@ class RoutePanel(ttk.Frame):
     # --- Tabelle ---
     def show_rows(self, rows):
         self.rows = rows
+        plot = os.path.basename(self.route_file or "") == core.PLOTTER_FILE
+        self.tree.heading("names", text="Hinweis" if plot else "Body-Namen")
         self.tree.delete(*self.tree.get_children())
         for i, r in enumerate(rows):
             jump = "Start" if i == 0 and r["jump"] in (0, None) else fmt_num(r["jump"], 1)
@@ -715,6 +831,10 @@ class RoutePanel(ttk.Frame):
             self._show_progress()
 
     def load_existing_route(self):
+        """Beim Start: zuletzt angezeigte Route (auch Galaxy Plotter), sonst die Ausgabedatei."""
+        if self.route_file and os.path.isfile(self.route_file):
+            self.load_route(self.route_file, quiet=True)
+            return
         out = self.v_out.get().strip() or "route.csv"
         path = APP_DIR / out if not os.path.isabs(out) else Path(out)
         if path.is_file():
@@ -734,6 +854,7 @@ class RoutePanel(ttk.Frame):
             if not quiet:
                 self.log(f"FEHLER: {e}", err=True)
             return
+        self.route_file = path
         self.show_rows(rows)
         self.app.map.set_route(rows, core.coords_path_for(path))
         idx = self._row_of(self.last_selected)  # zuletzt markiertes System wiederherstellen
@@ -785,6 +906,11 @@ class RoutePanel(ttk.Frame):
             "exclude_days": self.v_exclude_days.get(), "out": self.v_out.get(),
             "selected": self._selected_name(), "progress": self.progress_name,
             "autocopy": self.v_autocopy.get(),
+            "kind": self.v_kind.get(), "plot_target": self.v_plot_target.get(),
+            "plot_neutron": self.v_plot_neutron.get(), "plot_refuel": self.v_plot_refuel.get(),
+            "plot_inject": self.v_plot_inject.get(),
+            "plot_secondary": self.v_plot_secondary.get(),
+            "route_file": self.route_file,
         }
 
     def _selected_name(self):
@@ -1708,7 +1834,7 @@ class App(tk.Tk):
 
     def comboboxes(self):
         """Alle Comboboxen (deren Auswahlliste ist ein tk-Widget und braucht eigene Farben)."""
-        return [self.route.c_target]
+        return [self.route.c_target, self.route.c_plot_target]
 
     # --- Live-Modus ---
     def set_watcher(self, watcher, current_system):
@@ -1736,7 +1862,10 @@ class App(tk.Tk):
         if not events:
             return
         self.onhand.feed(events)
-        jumps = [ev["StarSystem"] for ev in events
+        loadouts = [ev for ev in events if ev.get("event") == "Loadout"]
+        if loadouts:
+            self.route.refresh_ship(loadouts[-1])  # Schiff gewechselt oder umgebaut
+        jumps =[ev["StarSystem"] for ev in events
                  if ev.get("event") in core.POSITION_EVENTS and ev.get("StarSystem")]
         if jumps:
             self.status(self.route.on_jump(jumps[-1]))

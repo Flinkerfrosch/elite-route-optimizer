@@ -723,6 +723,127 @@ class SpanshTest(unittest.TestCase):
         self.assertIn("Systeme in der Spansh-Suche: 5", log.out)
 
 
+def make_loadout(fsd="int_hyperdrive_size5_class5", modifiers=None, booster=True):
+    """Erfundenes Loadout-Event (Schiffsname/Kennung erfunden)."""
+    modules = [{"Slot": "FrameShiftDrive", "Item": fsd,
+                "Engineering": {"BlueprintName": "FSD_LongRange", "Level": 5,
+                                "Modifiers": modifiers or []}},
+               {"Slot": "PowerPlant", "Item": "int_powerplant_size5_class5"}]
+    if booster:
+        modules.append({"Slot": "Slot07_Size5", "Item": "int_guardianfsdbooster_size5"})
+    return {"timestamp": "2026-12-08T20:00:00Z", "event": "Loadout", "Ship": "testship",
+            "ShipName": "TESTNAME", "ShipIdent": "TE-01", "UnladenMass": 400.0,
+            "FuelCapacity": {"Main": 32.0, "Reserve": 0.5}, "MaxJumpRange": 62.64,
+            "Modules": modules}
+
+
+class FakePlotter:
+    """Erfundener Galaxy Plotter: Auftrag -> zweimal 'queued' -> Ergebnis."""
+
+    def __init__(self, queued=2, error=None):
+        self.queued, self.error, self.calls = queued, error, []
+
+    def __call__(self, method, path, body=None, form=None):
+        self.calls.append((method, path, form))
+        if method == "POST":
+            return {"job": "TEST-JOB", "status": "queued"}
+        if self.queued:
+            self.queued -= 1
+            return {"job": "TEST-JOB", "status": "queued"}
+        if self.error:
+            return {"status": "error", "error": self.error}
+        jumps = [{"name": "Testsystem Start", "x": 0, "y": 0, "z": 0, "distance": 0},
+                 {"name": "Testsystem N", "x": 60, "y": 0, "z": 0, "has_neutron": True},
+                 {"name": "Testsystem T", "x": 60, "y": 0, "z": 50, "must_refuel": True},
+                 {"name": "Testsystem Ziel", "x": 60, "y": 0, "z": 90}]
+        return {"status": "ok", "result": {"jumps": jumps}}
+
+
+class GalaxyPlotterTest(unittest.TestCase):
+    def test_ship_from_loadout(self):
+        ship = core.ship_from_loadout(make_loadout(modifiers=[
+            {"Label": "FSDOptimalMass", "Value": 1800.0, "OriginalValue": 1050.0}]))
+        self.assertEqual(ship["optimal_mass"], 1800.0)
+        self.assertEqual(ship["max_fuel_per_jump"], 5.0)
+        self.assertEqual((ship["fuel_multiplier"], ship["fuel_power"]), (0.012, 2.45))
+        self.assertEqual(ship["base_mass"], 400.5)
+        self.assertEqual(ship["range_boost"], 10.5)
+        self.assertEqual(ship["supercharge_multiplier"], 4)
+        self.assertNotIn("TESTNAME", json.dumps(ship))  # Schiffsname bleibt im Journal
+        self.assertAlmostEqual(core.max_jump_range(ship), 62.64, places=1)
+
+    def test_sco_mk2_und_ohne_engineering(self):
+        ship = core.ship_from_loadout(make_loadout(
+            "int_hyperdrive_overcharge_size8_class5_overchargebooster_mkii", booster=False))
+        self.assertEqual(ship["supercharge_multiplier"], 6)
+        self.assertEqual((ship["optimal_mass"], ship["max_fuel_per_jump"]), (4670.0, 6.8))
+        self.assertEqual(ship["range_boost"], 0.0)
+
+    def test_loadout_fehler(self):
+        with self.assertRaises(core.ExobioError):
+            core.ship_from_loadout(None)
+        with self.assertRaises(core.ExobioError):
+            core.ship_from_loadout(make_loadout("int_hyperdrive_size9_class9"))
+        bad = make_loadout()
+        del bad["UnladenMass"]
+        with self.assertRaises(core.ExobioError):
+            core.ship_from_loadout(bad)
+
+    def test_latest_loadout(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.assertIsNone(core.latest_loadout(d))
+            old = dict(make_loadout(), Ship="altschiff")
+            write_journal(d, "Journal.2026-12-01T100000.01.log", [old])
+            write_journal(d, "Journal.2026-12-02T100000.01.log",
+                          [ev("2026-12-02T10:00:00Z", "Commander", Name="TESTCMDR")])
+            found = core.latest_loadout(d)
+            assert found is not None
+            self.assertEqual(found["Ship"], "altschiff")
+            write_journal(d, "Journal.2026-12-03T100000.01.log",
+                          [old, dict(make_loadout(), Ship="neuschiff")])
+            found = core.latest_loadout(d)
+            assert found is not None
+            self.assertEqual(found["Ship"], "neuschiff")
+
+    def test_route(self):
+        fake = FakePlotter()
+        ship = core.ship_from_loadout(make_loadout())
+        log = Log()
+        route = core.spansh_galaxy_route("Testsystem Start", "Testsystem Ziel", ship,
+                                         {"use_injections": True}, log=log, call=fake, pause=0)
+        self.assertEqual([n["name"] for n in route],
+                         ["Testsystem Start", "Testsystem N", "Testsystem T", "Testsystem Ziel"])
+        self.assertEqual(route[1]["body_names"], ["Neutronenstern"])
+        self.assertEqual(route[2]["body_names"], ["tanken"])
+        form = fake.calls[0][2]
+        self.assertEqual((fake.calls[0][0], fake.calls[0][1]), ("POST", "/generic/route"))
+        self.assertEqual((form["use_injections"], form["use_supercharge"],
+                          form["refuel_every_scoopable"]), (1, 1, 1))
+        self.assertEqual(form["optimal_mass"], ship["optimal_mass"])
+        self.assertEqual([c[1] for c in fake.calls[1:]], ["/results/TEST-JOB"] * 3)
+        self.assertTrue(any("3 Spruenge, 150 ly, 1 Neutronensterne, 1 Tankstopps" in m
+                            for m in log.out), log.out)
+        # Route laesst sich wie eine Exo-Route speichern und wieder lesen
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, core.PLOTTER_FILE)
+            core.write_route(out, route)
+            rows = core.read_route(out)
+            self.assertEqual(rows[2]["body_names"], "tanken")
+            self.assertEqual(rows[1]["jump"], 60.0)
+
+    def test_route_fehler_und_timeout(self):
+        ship = core.ship_from_loadout(make_loadout())
+        with self.assertRaises(core.ExobioError) as cm:
+            core.spansh_galaxy_route("A", "B", ship, call=FakePlotter(error="Could not find "
+                                     "finishing system"), pause=0, log=Log())
+        self.assertIn("Zielsystem", str(cm.exception))
+        t = iter(range(0, 10000, 100))
+        with self.assertRaises(core.ExobioError) as cm:
+            core.spansh_galaxy_route("A", "B", ship, call=FakePlotter(queued=99), pause=0,
+                                     log=Log(), timeout_s=250, clock=lambda: next(t))
+        self.assertIn("laenger", str(cm.exception))
+
+
 class RouteMapDataTest(unittest.TestCase):
     def test_match_route_coords(self):
         rows = [{"name": "Testsystem A"}, {"name": "Testsystem B"}, {"name": "Testsystem C"}]

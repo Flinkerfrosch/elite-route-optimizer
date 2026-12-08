@@ -32,6 +32,12 @@ Tankstopp daneben. Aufhören geht jederzeit, der Fortschritt bleibt gespeichert.
 Der Reiter „Karte“ zeigt die Route von oben mit deinem Fortschritt (Mausrad = Zoom).
 Die Reiter „Proben an Bord“ und „Statistik“ zeigen, was du dabei hast und wie es läuft.
 
+## Ziel-Route (Galaxy Plotter)
+
+Reiter „Einstellungen“ → oben **„Ziel-Route (Galaxy Plotter)“** → Ziel eintragen →
+**„Route berechnen“**. Das Schiff kommt aus dem Journal (Sprungweite steht daneben), Start ist
+deine Position. Geflogen wird wie oben; die Spalte „Hinweis“ zeigt Tankstopps und Neutronensterne.
+
 ## Punkt auf einem Planeten anfliegen
 
 Reiter „Koordinaten“: „Breite, Länge“ eingeben und „Setzen“ (oder einen Punkt aus der Liste

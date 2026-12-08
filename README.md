@@ -186,7 +186,7 @@ fliegen willst. Nicht beides gleichzeitig nutzen, sonst kopieren beide.
 
 | Datei | Zweck |
 |---|---|
-| `gui.py` / `gui.bat` | Oberfläche: Route berechnen/laden, Karte, Systeme kopieren, Proben, Statistik, Koordinaten-Navigation mit Overlay (Doppelklick auf `gui.bat`) |
+| `gui.py` / `gui.bat` | Oberfläche: Exo-Route und Ziel-Route (Galaxy Plotter) berechnen/laden, Karte, Systeme kopieren, Proben, Statistik, Koordinaten-Navigation mit Overlay (Doppelklick auf `gui.bat`) |
 | `gui_settings.json` | Letzte Eingaben, Fenstergröße und eigene gemerkte Punkte der Oberfläche; Löschen entfernt auch die gemerkten Punkte |
 | `optimizer.py` | Das Skript (Filter + Routing + Export) |
 | `exobio_core.py` | Gemeinsame Logik aller Skripte (und der geplanten GUI); muss neben den Skripten liegen |
@@ -195,6 +195,7 @@ fliegen willst. Nicht beides gleichzeitig nutzen, sonst kopieren beide.
 | `QUICKSTART.md` | Kurzanleitung |
 | `body1.csv` (o. ä.) | Roher Spansh-Export — Input, niemals ins Plugin laden |
 | `route.csv` | Berechnete Route — DAS ist die Plugin-Importdatei |
+| `route_plotter.csv` | Ziel-Route aus dem Galaxy Plotter (nur in der Oberfläche) |
 | `route_HHMMSS.csv` | Ausweichdatei, wenn `route.csv` gesperrt ist |
 | `route.txt` | Namensliste für manuelles Kopieren (optional) |
 | `route_coords.json` (bzw. `<Routendatei>_coords.json`) | Koordinaten der Route für die Kartenansicht; nicht ins Plugin laden |
@@ -223,6 +224,27 @@ Systemnamen, ein Klick auf einen Punkt markiert die Zeile in der Tabelle. Bei ei
 Korridor-Route zeigt die gestrichelte Linie die Richtung zum Ziel.
 Die Koordinaten kommen aus `<Routendatei>_coords.json`, die beim Berechnen geschrieben wird;
 fehlt sie (ältere Route), sagt die Karte das, und „Route berechnen“ legt sie an.
+
+## Ziel-Route mit dem Galaxy Plotter (Reiter „Einstellungen“ → „Ziel-Route“)
+
+Der Spansh Galaxy Plotter ohne Website: oben auf „Ziel-Route (Galaxy Plotter)“ umschalten,
+Ziel eintragen (Systemname oder ein bekanntes Ziel aus der Liste), „Route berechnen“.
+Start ist die aktuelle Position aus dem Journal oder ein eingetragenes System.
+
+Das Schiff muss nicht eingegeben werden: Elite schreibt beim Einsteigen und Ausrüsten ein
+`Loadout` ins Journal (FSD mit Engineering, Tank, Leergewicht, Guardian-Booster). Daraus
+entsteht die Sprungweite; sie steht unter „Schiff (aus dem Journal)“ und sollte zur
+Sprungweite im Spiel passen. „Neu lesen“ nach einem Schiffswechsel (im Live-Modus geschieht das
+von selbst). Schiffsname und Kennung werden nicht an Spansh geschickt.
+
+Optionen wie auf der Website: Neutronensterne nutzen (Standard an), an jedem Scoop-Stern tanken
+(Standard an), FSD-Injektionen, Sekundärsterne meiden. Spansh rechnet im Hintergrund, das dauert
+Sekunden bis Minuten; der Fortschritt steht im Reiter „Meldungen“.
+
+Die Route landet in `route_plotter.csv` (eigene Datei, die Exo-`route.csv` bleibt erhalten) und
+erscheint im Reiter Route; die Spalte „Hinweis“ zeigt Neutronenstern, FSD-Injektion und
+Tankstopps. Live-Fortschritt und automatisches Kopieren funktionieren wie bei der Exo-Route.
+Ein Terminal-Befehl dafür fehlt (noch).
 
 ## Koordinaten auf einem Planeten anfliegen (Reiter „Koordinaten“)
 

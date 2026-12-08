@@ -534,19 +534,49 @@ def spansh_search_id(text):
     return m.group(0).upper()
 
 
-def spansh_call(method, path, body=None):
-    """Ein Aufruf der Spansh-API. Rueckgabe: JSON (dict). Fehler als ExobioError."""
-    data = json.dumps(body).encode("utf-8") if body is not None else None
-    req = urllib.request.Request(SPANSH_API + path, data=data, method=method, headers={
-        "User-Agent": SPANSH_USER_AGENT, "Content-Type": "application/json",
-        "Accept": "application/json"})
+# Bekannte Fehlertexte der Spansh-API, auf Deutsch
+SPANSH_ERRORS = {
+    "could not find starting system": "Startsystem ist Spansh nicht bekannt (unerforscht?). "
+                                      "Ein System weiterspringen oder einen Start eingeben.",
+    "could not find finishing system": "Zielsystem ist Spansh nicht bekannt (Schreibweise "
+                                       "pruefen).",
+}
+
+
+def _spansh_error_text(err):
+    """Fehlertext aus einer Spansh-Fehlerantwort ({"error": "..."}), sonst ''."""
+    try:
+        data = json.loads(err.read().decode("utf-8"))
+    except (OSError, ValueError, UnicodeDecodeError):
+        return ""
+    text = data.get("error") if isinstance(data, dict) else None
+    if not isinstance(text, str):
+        return ""
+    return SPANSH_ERRORS.get(text.strip().lower(), text.strip())
+
+
+def spansh_call(method, path, body=None, form=None):
+    """Ein Aufruf der Spansh-API: body als JSON oder form als Formular (Galaxy Plotter).
+    Rueckgabe: JSON (dict). Fehler als ExobioError."""
+    headers = {"User-Agent": SPANSH_USER_AGENT, "Accept": "application/json"}
+    data = None
+    if form is not None:
+        data = urllib.parse.urlencode(form).encode("utf-8")
+        headers["Content-Type"] = "application/x-www-form-urlencoded"
+    elif body is not None:
+        data = json.dumps(body).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(SPANSH_API + path, data=data, method=method, headers=headers)
     try:
         with urllib.request.urlopen(req, timeout=60) as resp:
             raw = resp.read()
     except urllib.error.HTTPError as e:
+        detail = _spansh_error_text(e)
         if e.code == 404:
             raise ExobioError("Spansh: Suche nicht gefunden (Link pruefen).") from None
         if e.code == 400:
+            if detail:
+                raise ExobioError(f"Spansh hat die Anfrage abgelehnt: {detail}") from None
             raise ExobioError("Spansh hat die Suche abgelehnt (HTTP 400). Filter der "
                               "Suche oder Startposition pruefen.") from None
         raise ExobioError(f"Spansh antwortet mit HTTP {e.code}. Spaeter erneut "
@@ -668,6 +698,200 @@ def fetch_spansh_systems(search_url=None, coords=None, system=None, max_bodies=2
     bodies = spansh_fetch_bodies(search, coords=coords, system=system,
                                  max_bodies=max_bodies, log=log, call=call, pause=pause)
     return spansh_systems(bodies)
+
+
+# ----------------------------
+# GALAXY PLOTTER (Spansh, Schiff aus dem Journal)
+# ----------------------------
+# FSD-Werte wie auf spansh.co.uk (Quelle dort: coriolis-data). class1 = E ... class5 = A.
+# Je Groesse (optimale Masse t, max. Treibstoff pro Sprung t) fuer class1..class5.
+_FSD_STD = {
+    2: [(48, 0.6), (54, 0.6), (60, 0.6), (75, 0.8), (90, 0.9)],
+    3: [(80, 1.2), (90, 1.2), (100, 1.2), (125, 1.5), (150, 1.8)],
+    4: [(280, 2.0), (315, 2.0), (350, 2.0), (437.5, 2.5), (525, 3.0)],
+    5: [(560, 3.3), (630, 3.3), (700, 3.3), (875, 4.1), (1050, 5.0)],
+    6: [(960, 5.3), (1080, 5.3), (1200, 5.3), (1500, 6.6), (1800, 8.0)],
+    7: [(1440, 8.5), (1620, 8.5), (1800, 8.5), (2250, 10.6), (2700, 12.8)],
+}
+_FSD_SCO = {  # Supercruise-Overcharge-Antriebe
+    2: [(60, 0.6), (90, 0.9), (90, 0.9), (90, 0.9), (100, 1.0)],
+    3: [(100, 1.2), (150, 1.8), (150, 1.8), (150, 1.8), (167, 1.9)],
+    4: [(350, 2.0), (525, 3.0), (525, 3.0), (525, 3.0), (585, 3.2)],
+    5: [(700, 3.3), (1050, 5.0), (1050, 5.0), (1050, 5.0), (1175, 5.2)],
+    6: [(1200, 5.3), (1800, 8.0), (1800, 8.0), (1800, 8.0), (2000, 8.3)],
+    7: [(1800, 8.5), (2700, 12.8), (2700, 12.8), (2700, 12.8), (3000, 13.1)],
+    8: [(2800, 13.6), (4200, 20.4), (4200, 20.4), (4200, 20.4), (4670, 20.7)],
+}
+_FUELMUL_STD = (0.011, 0.01, 0.008, 0.01, 0.012)
+_FUELMUL_SCO = (0.008, 0.012, 0.012, 0.012, 0.013)
+_FUELPOWER = {2: 2.0, 3: 2.15, 4: 2.3, 5: 2.45, 6: 2.6, 7: 2.75, 8: 2.9}
+GFSB_BOOST = {f"int_guardianfsdbooster_size{s}": b
+              for s, b in ((1, 4.0), (2, 6.0), (3, 7.75), (4, 9.25), (5, 10.5))}
+
+
+def _fsd_table():
+    table = {}
+    for prefix, sizes, fuelmul in (("int_hyperdrive", _FSD_STD, _FUELMUL_STD),
+                                   ("int_hyperdrive_overcharge", _FSD_SCO, _FUELMUL_SCO)):
+        for size, rows in sizes.items():
+            for cls, (optmass, maxfuel) in enumerate(rows, 1):
+                table[f"{prefix}_size{size}_class{cls}"] = {
+                    "optmass": optmass, "maxfuel": maxfuel, "fuelmul": fuelmul[cls - 1],
+                    "fuelpower": _FUELPOWER[size]}
+    table["int_hyperdrive_overcharge_size8_class5_overchargebooster_mkii"] = {
+        "optmass": 4670, "maxfuel": 6.8, "fuelmul": 0.011, "fuelpower": 2.5025,
+        "supercharge": 6}
+    return table
+
+
+FSD_DATA = _fsd_table()
+
+GALAXY_OPTIONS = {"use_supercharge": True, "refuel_every_scoopable": True,
+                  "use_injections": False, "exclude_secondary": False}
+GALAXY_POLL_S = 2.0
+GALAXY_TIMEOUT_S = 600
+PLOTTER_FILE = "route_plotter.csv"
+
+
+def latest_loadout(base=None):
+    """Letztes Loadout-Event (aktuelles Schiff), vom neuesten Journal rueckwaerts gesucht."""
+    base = Path(base) if base else journal_dir()
+    for path in reversed(journal_files(base)):
+        found = None
+        for ev in read_file_events(path):
+            if ev.get("event") == "Loadout":
+                found = ev
+        if found:
+            return found
+    return None
+
+
+def ship_from_loadout(ev):
+    """Sprungwerte fuer den Galaxy Plotter aus einem Loadout-Event (wie Spansh aus SLEF).
+    Schiffsname und Kennung werden nicht uebernommen."""
+    if not ev:
+        raise ExobioError("Kein Schiff im Journal gefunden (Elite einmal mit dem Schiff "
+                          "starten).")
+    modules = ev.get("Modules") or []
+    fsd = next((m for m in modules if str(m.get("Slot", "")).lower() == "frameshiftdrive"),
+               None)
+    if fsd is None:
+        raise ExobioError("Schiff ohne Frameshift-Antrieb im Journal.")
+    item = str(fsd.get("Item", "")).lower()
+    data = FSD_DATA.get(item)
+    if data is None:
+        raise ExobioError(f"Frameshift-Antrieb '{item}' ist unbekannt (neues Modul?).")
+    optmass, maxfuel = float(data["optmass"]), float(data["maxfuel"])
+    for mod in (fsd.get("Engineering") or {}).get("Modifiers") or []:
+        label = str(mod.get("Label", "")).lower()
+        try:
+            if label == "fsdoptimalmass":
+                optmass = float(mod["Value"])
+            elif label == "maxfuelperjump":
+                maxfuel = float(mod["Value"])
+        except (KeyError, TypeError, ValueError):
+            continue
+    try:
+        fuel = ev["FuelCapacity"]
+        tank, reserve = float(fuel["Main"]), float(fuel.get("Reserve") or 0)
+        unladen = float(ev["UnladenMass"])
+    except (KeyError, TypeError, ValueError):
+        raise ExobioError("Schiffsdaten im Journal unvollstaendig (Masse/Tank fehlen).") from None
+    boost = 0.0
+    for m in modules:
+        boost = max(boost, GFSB_BOOST.get(str(m.get("Item", "")).lower(), 0.0))
+    return {
+        "ship": str(ev.get("Ship") or ""),
+        "optimal_mass": optmass, "max_fuel_per_jump": maxfuel,
+        "fuel_multiplier": data["fuelmul"], "fuel_power": data["fuelpower"],
+        "tank_size": tank, "internal_tank_size": reserve, "base_mass": unladen + reserve,
+        "range_boost": boost, "supercharge_multiplier": data.get("supercharge", 4),
+        "injection_multiplier": 2,
+        "journal_range": ev.get("MaxJumpRange"),
+    }
+
+
+def max_jump_range(ship):
+    """Sprungweite mit leerem Frachtraum und Treibstoff fuer genau einen Sprung
+    (so rechnet Elite MaxJumpRange im Loadout)."""
+    mass = ship["base_mass"] - ship["internal_tank_size"] + ship["max_fuel_per_jump"]
+    reach = (ship["max_fuel_per_jump"] / ship["fuel_multiplier"]) ** (1 / ship["fuel_power"])
+    return ship["optimal_mass"] / mass * reach + ship["range_boost"]
+
+
+def spansh_galaxy_route(source, destination, ship, options=None, log=default_log,
+                        call=spansh_call, pause=GALAXY_POLL_S, timeout_s=GALAXY_TIMEOUT_S,
+                        clock=time.monotonic):
+    """Route per Spansh Galaxy Plotter. Rueckgabe: Knoten wie bei plan_route
+    (name, bodies=0, body_names = Hinweise wie 'tanken', x/y/z), Start zuerst."""
+    opts = dict(GALAXY_OPTIONS, **(options or {}))
+    form = {
+        "source": source, "destination": destination, "is_supercharged": 0,
+        "use_supercharge": int(bool(opts["use_supercharge"])),
+        "use_injections": int(bool(opts["use_injections"])),
+        "use_injections_when_required": 0,
+        "exclude_secondary": int(bool(opts["exclude_secondary"])),
+        "refuel_every_scoopable": int(bool(opts["refuel_every_scoopable"])),
+        "fuel_power": ship["fuel_power"], "fuel_multiplier": ship["fuel_multiplier"],
+        "optimal_mass": ship["optimal_mass"], "base_mass": ship["base_mass"],
+        "tank_size": ship["tank_size"], "internal_tank_size": ship["internal_tank_size"],
+        "reserve_size": 0, "max_fuel_per_jump": ship["max_fuel_per_jump"],
+        "range_boost": ship["range_boost"], "max_time": 60, "cargo": 0, "algorithm": "beam",
+        "supercharge_multiplier": ship["supercharge_multiplier"],
+        "injection_multiplier": ship["injection_multiplier"],
+    }
+    log(f"Galaxy Plotter: {source} -> {destination}")
+    data = call("POST", "/generic/route", form=form)
+    job = data.get("job")
+    if not job:
+        raise ExobioError(f"Spansh: Plotter-Auftrag abgelehnt ({data.get('error') or data}).")
+    started, next_log = clock(), 10
+    while True:
+        if pause:
+            time.sleep(pause)
+        data = call("GET", f"/results/{job}")
+        status = data.get("status")
+        if status == "ok":
+            break
+        if status == "error":
+            err = str(data.get("error") or "unbekannter Fehler")
+            raise ExobioError("Spansh konnte keine Route berechnen: "
+                              + SPANSH_ERRORS.get(err.strip().lower(), err))
+        if status != "queued":
+            raise ExobioError(f"Spansh: unerwarteter Status '{status}' (Format geaendert?).")
+        waited = clock() - started
+        if waited > timeout_s:
+            raise ExobioError(f"Spansh rechnet laenger als {timeout_s // 60} min. "
+                              f"Spaeter erneut versuchen.")
+        if waited >= next_log:
+            log(f"Spansh rechnet noch ... ({waited:.0f} s)")
+            next_log += 10
+    jumps = (data.get("result") or {}).get("jumps")
+    if not isinstance(jumps, list) or not jumps:
+        raise ExobioError("Spansh: Route ohne Spruenge (Format geaendert?).")
+    route = []
+    for j in jumps:
+        try:
+            node = {"name": str(j["name"]), "bodies": 0, "x": float(j["x"]),
+                    "y": float(j["y"]), "z": float(j["z"])}
+        except (KeyError, TypeError, ValueError):
+            raise ExobioError("Spansh: Sprung ohne Name oder Koordinaten "
+                              "(Format geaendert?).") from None
+        notes = []
+        if j.get("has_neutron"):
+            notes.append("Neutronenstern")
+        if j.get("must_inject"):
+            notes.append("FSD-Injektion")
+        if j.get("must_refuel"):
+            notes.append("tanken")
+        node["body_names"] = notes
+        route.append(node)
+    total = sum(dist(a, b) for a, b in zip(route, route[1:]))
+    n_refuel = sum("tanken" in n["body_names"] for n in route)
+    n_neutron = sum("Neutronenstern" in n["body_names"] for n in route)
+    log(f"Galaxy Plotter: {len(route) - 1} Spruenge, {total:.0f} ly, "
+        f"{n_neutron} Neutronensterne, {n_refuel} Tankstopps")
+    return route
 
 
 def plan_route(csv_path=None, start=None, start_coords=None, auto_start=None, min_bodies=2,
