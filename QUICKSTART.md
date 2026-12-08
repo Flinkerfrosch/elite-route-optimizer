@@ -14,6 +14,8 @@ Die Route erscheint im Reiter „Route“ (Flugansicht); dort berechnet „Route
 mit denselben Einstellungen neu.
 Die Bodies kommen direkt von Spansh, rund um deine aktuelle Position, mit den eingebauten
 Filtern. Ist die Route zu lang: „max. Bodies“ kleiner stellen (z. B. 500 oder 1000).
+Haken „Nur vor Odyssey aktualisiert“: nur Bodies, die seit Odyssey (Mai 2021) niemand
+aktualisiert hat.
 
 Alternativ Quelle „Spansh-Export (CSV)“: auf https://spansh.co.uk eine Body-Suche mit den
 Spalten X, Y, Z exportieren; die Datei kann im Downloads-Ordner bleiben.

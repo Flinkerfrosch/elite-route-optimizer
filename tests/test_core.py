@@ -676,6 +676,33 @@ class SpanshTest(unittest.TestCase):
         with self.assertRaises(core.ExobioError):
             core.spansh_load_search("ID", call=lambda *a: {"search": None})
 
+    def test_vor_odyssey(self):
+        fake = FakeSpansh(total=10)
+        log = Log()
+        core.fetch_spansh_systems(coords=self.POS, call=fake, pause=0, log=log, pre_odyssey=True)
+        q = fake.calls[-1][2]
+        self.assertEqual(q["filters"]["updated_at"],
+                         {"comparison": "<=>", "value": ["2014-01-01", "2021-05-18"]})
+        self.assertEqual(q["filters"]["subtype"], core.SPANSH_DEFAULT_SEARCH["filters"]["subtype"])
+        self.assertNotIn("updated_at", core.SPANSH_DEFAULT_SEARCH["filters"])  # Original bleibt
+        self.assertTrue(any("vor Odyssey" in m for m in log.out), log.out)
+        # ohne Option kein Datumsfilter
+        fake = FakeSpansh(total=10)
+        core.fetch_spansh_systems(coords=self.POS, call=fake, pause=0, log=Log())
+        self.assertNotIn("updated_at", fake.calls[-1][2]["filters"])
+        # gespeicherte Suche mit eigenem Datum: wird ersetzt, mit Hinweis
+        recall = {"filters": {"updated_at": {"comparison": "<=>",
+                                             "value": ["2020-01-01", "2020-02-01"]}}, "sort": []}
+        fake = FakeSpansh(total=10, recall=recall)
+        log = Log()
+        core.fetch_spansh_systems("5a63cf42-f26d-11f1-be8e-b2eeb0be7239", coords=self.POS,
+                                  call=fake, pause=0, log=log, pre_odyssey=True)
+        self.assertEqual(fake.calls[-1][2]["filters"]["updated_at"]["value"][1], "2021-05-18")
+        self.assertTrue(any("ersetzt" in m for m in log.err), log.err)
+
+    def test_sol_als_ziel(self):
+        self.assertEqual(core.resolve_target("Sol"), {"x": 0.0, "y": 0.0, "z": 0.0})
+
     def test_kaputte_antwort(self):
         with self.assertRaises(core.ExobioError):
             self.fetch(lambda *a: {"count": 1})

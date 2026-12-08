@@ -33,7 +33,10 @@ kennt); X/Y/Z-Spalten auswählen entfällt. Eingebaute Filter: High metal conten
 Atmosphäre (11 Arten), Gravitation ≤ 0,27 g. Andere Filter: Suche auf spansh.co.uk speichern
 und den Link angeben (`--spansh "<Link>"` bzw. Feld „eigener Link“); deren Referenzsystem wird
 ersetzt. `--max-bodies N` (Standard 2000, höchstens 10.000) begrenzt die Treffer, die nächsten
-zuerst; 2000 Bodies reichen in dünnen Gegenden gut 1.400 ly weit. Spansh hat keine offizielle
+zuerst; 2000 Bodies reichen in dünnen Gegenden gut 1.400 ly weit. Haken „Nur vor Odyssey
+aktualisiert“ bzw. `--vor-odyssey` (Standard aus): nur Bodies, die Spansh zuletzt bis 18.05.2021
+aktualisiert hat, einen Tag vor dem PC-Release von Odyssey (19.05.2021); ein Datumsfilter einer
+gespeicherten Suche wird dann ersetzt. Spansh hat keine offizielle
 API: Ändert Spansh etwas, kommt eine FEHLER-Meldung, und der Export-Weg unten bleibt.
 Für Korridor-Routen zu fernen Zielen ist der Export besser (online kommen nur die nächsten Treffer).
 
@@ -113,10 +116,11 @@ geplanten GUI). `route.csv` selbst bleibt im gewohnten Format.
 
 - `--min-bodies 1` — auch Systeme mit nur 1 Kandidaten
 - `--spansh` — ohne Export, Bodies online bei Spansh suchen (siehe Schritt 1)
+- `--spansh --vor-odyssey` — dabei nur Bodies, zuletzt vor Odyssey aktualisiert (bis 18.05.2021)
 
 **Korridor-Modus:** Statt einer Rundroute werden nur Ziele entlang der Linie
 Start → Ziel genommen und in Flugrichtung sortiert (danach 2-opt).
-- `--ziel NAME` — bekanntes Ziel: `Sagittarius A*`, `Colonia`, `Beagle Point`
+- `--ziel NAME` — bekanntes Ziel: `Sagittarius A*`, `Colonia`, `Beagle Point`, `Sol`
 - `--ziel-coords X Y Z` — beliebiges Ziel mit Koordinaten aus der Galaxy Map
 - `--korridor LY` — max. seitlicher Abstand zur Linie (ohne Angabe: alles zwischen Start und Ziel)
 

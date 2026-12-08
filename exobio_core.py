@@ -448,6 +448,7 @@ KNOWN_TARGETS = {
     "sagittarius a*": (25.21875, -20.90625, 25899.96875),
     "colonia": (-9530.5, -910.28125, 19808.125),
     "beagle point": (-1111.5625, -134.21875, 65269.75),
+    "sol": (0.0, 0.0, 0.0),
 }
 
 
@@ -623,10 +624,32 @@ def spansh_systems(bodies):
     return systems
 
 
+# Odyssey kam am 19.05.2021 auf den PC. "Vor Odyssey" = Body zuletzt aktualisiert bis einen
+# Tag davor (Spansh-Feld updated_at, Datum als JJJJ-MM-TT).
+ODYSSEY_RELEASE = "2021-05-19"
+PRE_ODYSSEY_UNTIL = "2021-05-18"
+PRE_ODYSSEY_FILTER = {"comparison": "<=>", "value": ["2014-01-01", PRE_ODYSSEY_UNTIL]}
+
+
+def de_date(iso):
+    """'2021-05-18' -> '18.05.2021'."""
+    return ".".join(reversed(iso.split("-")))
+
+
+def with_pre_odyssey(search):
+    """Kopie der Suche mit Filter 'zuletzt aktualisiert vor Odyssey' (ersetzt einen
+    vorhandenen updated_at-Filter)."""
+    filters = dict(search["filters"])
+    filters["updated_at"] = dict(PRE_ODYSSEY_FILTER, value=list(PRE_ODYSSEY_FILTER["value"]))
+    return dict(search, filters=filters)
+
+
 def fetch_spansh_systems(search_url=None, coords=None, system=None, max_bodies=2000,
-                         log=default_log, call=spansh_call, pause=SPANSH_PAUSE_S):
+                         log=default_log, call=spansh_call, pause=SPANSH_PAUSE_S,
+                         pre_odyssey=False):
     """Online-Suche fuer plan_route(systems=...). search_url leer = eingebaute Filter,
-    sonst Filter der gespeicherten Spansh-Suche (deren Referenzsystem wird ersetzt)."""
+    sonst Filter der gespeicherten Spansh-Suche (deren Referenzsystem wird ersetzt).
+    pre_odyssey: nur Bodies, die Spansh zuletzt vor dem Odyssey-Release aktualisiert hat."""
     if search_url:
         search_id = spansh_search_id(search_url)
         log(f"Spansh-Suche: gespeicherte Suche {search_id}")
@@ -635,6 +658,13 @@ def fetch_spansh_systems(search_url=None, coords=None, system=None, max_bodies=2
         log("Spansh-Suche: eingebaute Filter (High metal content, duenne Atmosphaere, "
             "<= 0,27 g)")
         search = SPANSH_DEFAULT_SEARCH
+    if pre_odyssey:
+        if "updated_at" in search["filters"]:
+            log("HINWEIS: Datumsfilter der gespeicherten Suche wird durch 'vor Odyssey' ersetzt.",
+                err=True)
+        search = with_pre_odyssey(search)
+        log(f"Spansh-Suche: nur Bodies, zuletzt aktualisiert bis {de_date(PRE_ODYSSEY_UNTIL)} "
+            f"(vor Odyssey)")
     bodies = spansh_fetch_bodies(search, coords=coords, system=system,
                                  max_bodies=max_bodies, log=log, call=call, pause=pause)
     return spansh_systems(bodies)

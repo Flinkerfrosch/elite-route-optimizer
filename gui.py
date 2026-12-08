@@ -264,6 +264,7 @@ class RoutePanel(ttk.Frame):
         self.v_source = tk.StringVar(value=s.get("source", "spansh"))
         self.v_max_bodies = tk.StringVar(value=str(s.get("max_bodies", 2000)))
         self.v_spansh_url = tk.StringVar(value=s.get("spansh_url", ""))
+        self.v_pre_odyssey = tk.BooleanVar(value=s.get("pre_odyssey", False))
         self.v_start_mode = tk.StringVar(value=s.get("start_mode", "auto"))
         self.v_start_name = tk.StringVar(value=s.get("start_name", ""))
         self.v_start_xyz = [tk.StringVar(value=v) for v in s.get("start_xyz", ["", "", ""])]
@@ -329,6 +330,10 @@ class RoutePanel(ttk.Frame):
         line(ttk.Label(form, text="eigener Link (leer = eingebaute Filter):"), padx=IND)
         self.e_spansh_url = ttk.Entry(form, textvariable=self.v_spansh_url, width=44)
         line(self.e_spansh_url, padx=IND)
+        self.c_pre_odyssey = ttk.Checkbutton(
+            form, variable=self.v_pre_odyssey,
+            text=f"Nur vor Odyssey aktualisiert (bis {core.de_date(core.PRE_ODYSSEY_UNTIL)})")
+        line(self.c_pre_odyssey, pady=(4, 1), padx=IND)
         line(ttk.Radiobutton(form, text="Spansh-Export (CSV)", value="csv",
                              variable=self.v_source, command=self._update_states),
              pady=(6, 1))
@@ -439,7 +444,7 @@ class RoutePanel(ttk.Frame):
 
     def _update_states(self):
         online = self.v_source.get() == "spansh"
-        for w in (self.s_max_bodies, self.e_spansh_url):
+        for w in (self.s_max_bodies, self.e_spansh_url, self.c_pre_odyssey):
             w.configure(state="normal" if online else "disabled")
         for w in (self.b_find_csv, self.b_choose_csv):
             w.configure(state="disabled" if online else "normal")
@@ -567,6 +572,7 @@ class RoutePanel(ttk.Frame):
             raise core.ExobioError("Kein Spansh-Export gewaehlt.")
         p = {"csv": None if online else self.csv_path, "online": online,
              "spansh_url": self.v_spansh_url.get().strip(), "max_bodies": None,
+             "pre_odyssey": online and self.v_pre_odyssey.get(),
              "min_bodies": parse_int(self.v_min_bodies.get(), "Min. Bodies", 1),
              "start_mode": self.v_start_mode.get(), "start": None, "start_coords": None,
              "target_name": None, "target_coords": None, "korridor": None,
@@ -627,7 +633,8 @@ class RoutePanel(ttk.Frame):
             if p["start_coords"] is not None:
                 coords = dict(zip("xyz", p["start_coords"]))
             systems = core.fetch_spansh_systems(p["spansh_url"], coords=coords, system=start,
-                                                max_bodies=p["max_bodies"], log=log)
+                                                max_bodies=p["max_bodies"], log=log,
+                                                pre_odyssey=p["pre_odyssey"])
         result = core.plan_route(p["csv"], start=start, start_coords=p["start_coords"],
                                  auto_start=auto_start, min_bodies=p["min_bodies"],
                                  target=target, korridor=p["korridor"],
@@ -769,7 +776,7 @@ class RoutePanel(ttk.Frame):
     def settings(self):
         return {
             "source": self.v_source.get(), "max_bodies": self.v_max_bodies.get(),
-            "spansh_url": self.v_spansh_url.get(),
+            "spansh_url": self.v_spansh_url.get(), "pre_odyssey": self.v_pre_odyssey.get(),
             "start_mode": self.v_start_mode.get(), "start_name": self.v_start_name.get(),
             "start_xyz": [v.get() for v in self.v_start_xyz],
             "min_bodies": self.v_min_bodies.get(), "mode": self.v_mode.get(),

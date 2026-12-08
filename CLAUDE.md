@@ -92,8 +92,13 @@ ignoriert) bzw. `reference_system` (unbekannter Name → HTTP 400). `GET /api/bo
 liefert eine gespeicherte Suche. `count` ist bei 10.000 gekappt. Treffer haben immer
 `system_name`, `name`, `system_x/y/z`.
 - `SPANSH_DEFAULT_SEARCH`: eingebaute Filter des Nutzers (HMC, 11 dünne Atmosphären, ≤ 0,27 g).
-- `fetch_spansh_systems(search_url, coords, system, max_bodies, log, call=spansh_call)` →
-  `plan_route(systems=...)`; Log „Systeme in der Spansh-Suche: N“ statt „Systeme in CSV“.
+- `fetch_spansh_systems(search_url, coords, system, max_bodies, log, call=spansh_call,
+  pre_odyssey=False)` → `plan_route(systems=...)`; Log „Systeme in der Spansh-Suche: N“ statt
+  „Systeme in CSV“.
+- „Vor Odyssey“ (`--vor-odyssey`, GUI-Haken, Standard aus): `with_pre_odyssey` setzt den Filter
+  `updated_at` = `{"comparison": "<=>", "value": ["2014-01-01", "2021-05-18"]}` (Datum nur
+  `JJJJ-MM-TT`, mit Uhrzeit → HTTP 400; Odyssey-PC-Release 19.05.2021).
+- `KNOWN_TARGETS` enthält auch Sol (0, 0, 0).
 - `spansh_call` wandelt HTTP-/Netz-/Formatfehler in `ExobioError`; Tests übergeben `call=`
   (erfundene Antworten, kein Netz) und `pause=0`. 1 s Pause zwischen Seiten.
 

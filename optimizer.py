@@ -14,6 +14,7 @@ Usage:
     python optimizer.py spansh.csv --start "Dein Startsystem" [--min-bodies 2]
     python optimizer.py --ziel "Sagittarius A*" --korridor 300 --out route_korridor.csv
     python optimizer.py --spansh            # Bodies online bei Spansh suchen (ohne CSV)
+    python optimizer.py --spansh --vor-odyssey   # nur Bodies, zuletzt vor Odyssey aktualisiert
 """
 
 import argparse
@@ -47,6 +48,8 @@ def run(args):
             raise ExobioError("Entweder eine CSV-Datei oder --spansh angeben, nicht beides.")
         if args.spansh:
             spansh_search_id(args.spansh)  # Link frueh pruefen, vor Journal und Abruf
+    elif args.vor_odyssey:
+        raise ExobioError("--vor-odyssey geht nur zusammen mit --spansh.")
     elif args.csvfile is None:
         found, skipped = find_spansh_csv()
         if found is None:
@@ -83,7 +86,8 @@ def run(args):
         if args.start_coords is not None:
             coords = dict(zip("xyz", args.start_coords))
         systems = fetch_spansh_systems(args.spansh, coords=coords, system=args.start,
-                                       max_bodies=args.max_bodies)
+                                       max_bodies=args.max_bodies,
+                                       pre_odyssey=args.vor_odyssey)
 
     result = plan_route(args.csvfile, start=args.start, start_coords=args.start_coords,
                         auto_start=auto_start, min_bodies=args.min_bodies,
@@ -141,6 +145,9 @@ def main():
     ap.add_argument("--max-bodies", type=int, default=2000, metavar="N",
                     help="--spansh: hoechstens N Bodies holen, naechste zuerst "
                          "(default 2000, max 10000)")
+    ap.add_argument("--vor-odyssey", action="store_true",
+                    help="--spansh: nur Bodies, die Spansh zuletzt vor dem Odyssey-Release "
+                         "(19.05.2021) aktualisiert hat")
     args = ap.parse_args()
 
     try:
