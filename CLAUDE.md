@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Werkzeuge für Exobiologie in Elite Dangerous (Windows, Python 3). Kein Paket, kein Build,
 kein Linter. Einzige optionale Abhängigkeit: `requests` (nur für den EDSM-Fallback).
-Hauptweg ist die tkinter-Oberfläche `gui.py` (offen: 2d dunkles Theme).
+Hauptweg ist die tkinter-Oberfläche `gui.py`.
 
 - `exobio_core.py`: die gesamte Logik (Route, Proben, Statistik, Journal-Lesen)
 - `optimizer.py`: Spansh-Bodysuche (CSV) → gefilterte, optimierte Route → `route.csv` für das EDMC-Plugin SpanshRouter
@@ -29,7 +29,11 @@ Hauptweg ist die tkinter-Oberfläche `gui.py` (offen: 2d dunkles Theme).
   `surface_distance`, `ApproachTracker` (Ankunftszeit aus Abnahme der Entfernung, Elite liefert
   keine Geschwindigkeit), `parse_latlon`, `norm_body` (Body-Vergleich ohne Leerzeichen). `RoutePanel.log` schreibt in `MessagesPanel`; FEHLER zusätzlich als rote Zeile
   oben im Reiter Route (`l_error`, verschwindet bei der nächsten Berechnung) und in der
-  Statusleiste. „Immer im Vordergrund“ (`-topmost`, Standard an). Layout schlank halten, keine
+  Statusleiste. „Immer im Vordergrund“ (`-topmost`, Standard an). Haken „Dunkel“ → `apply_theme(app, dark)`:
+  dunkel = ttk-Theme `clam` mit Farben aus `DARK`, hell = Windows-Standard (`app.base_theme`);
+  tk-Widgets bekommen Farben direkt (`MessagesPanel.set_colors`, `RouteMap.set_colors` mit
+  `MAP_COLORS`/`MAP_PALETTES`, Combobox-Listen über `app.comboboxes()`). Keine festen Farben in
+  Widgets, sondern Stile (`Error.TLabel`, `Hint.TLabel`). Layout schlank halten, keine
   Platz-Tricks beim Verkleinern (Nutzerwunsch). Langsames
   (Route berechnen, alle Journals lesen, ~8 s) läuft über `BackgroundTask` im Thread; im
   Thread keine tkinter-Aufrufe, Ergebnisse per Queue + `after()`. Letzte Eingaben in

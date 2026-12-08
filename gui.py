@@ -144,6 +144,112 @@ def make_tree(parent, columns):
 
 
 # ----------------------------
+# Farben: hell (Windows-Standard) / dunkel (angelehnt an das Elite-HUD)
+# ----------------------------
+DARK = {
+    "bg": "#1e1e1e", "field": "#2a2a2a", "button": "#333333", "hover": "#404040",
+    "border": "#4a4a4a", "fg": "#e6e6e6", "muted": "#8f8f8f", "accent": "#ff8c00",
+    "sel": "#a85a00", "selfg": "#ffffff", "error": "#ff6b6b",
+}
+LIGHT_TEXT = {"bg": "#ffffff", "fg": "#000000", "sel": "#0078d7", "selfg": "#ffffff",
+              "error": ERROR_COLOR, "muted": "#666666"}
+MAP_PALETTES = {
+    "hell": {
+        "bg": "#ffffff", "frame": "#c0c0c0", "line": "#9aa5b1", "line_done": "#cfcfcf",
+        "point": "#1f5fa8", "done": "#b0b0b0", "start": "#2e7d32", "here": "#ff8c00",
+        "next": "#c62828", "sel": "#000000", "target": "#7b1fa2", "text": "#333333",
+        "tip": "#fffbe6",
+    },
+    "dunkel": {
+        "bg": "#161616", "frame": "#4a4a4a", "line": "#5c6670", "line_done": "#3a3a3a",
+        "point": "#4fa3ff", "done": "#5a5a5a", "start": "#4caf50", "here": "#ff8c00",
+        "next": "#ff5252", "sel": "#ffffff", "target": "#ce93d8", "text": "#e6e6e6",
+        "tip": "#333333",
+    },
+}
+MAP_COLORS = dict(MAP_PALETTES["hell"])  # aktuelle Kartenfarben, apply_theme tauscht sie aus
+
+
+def apply_theme(app, dark):
+    """Schaltet alle Reiter hell/dunkel. ttk ueber Stile (dunkel auf Basis 'clam'),
+    tk-Widgets (Text, Canvas, Combobox-Liste) direkt."""
+    s = app.style
+    if dark:
+        p = DARK
+        s.theme_use("clam")
+        s.configure(".", background=p["bg"], foreground=p["fg"], fieldbackground=p["field"],
+                    bordercolor=p["border"], darkcolor=p["bg"], lightcolor=p["border"],
+                    troughcolor=p["field"], focuscolor=p["accent"], insertcolor=p["fg"],
+                    selectbackground=p["sel"], selectforeground=p["selfg"],
+                    arrowcolor=p["fg"])
+        s.map(".", background=[("disabled", p["bg"])], foreground=[("disabled", p["muted"])])
+        s.configure("TButton", background=p["button"], padding=(8, 2))
+        s.map("TButton", background=[("disabled", p["bg"]), ("pressed", p["sel"]),
+                                     ("active", p["hover"])])
+        for w in ("TEntry", "TCombobox", "TSpinbox"):
+            s.configure(w, fieldbackground=p["field"], foreground=p["fg"],
+                        background=p["button"], arrowcolor=p["fg"])
+            s.map(w, fieldbackground=[("disabled", p["bg"]), ("readonly", p["field"])],
+                  foreground=[("disabled", p["muted"])],
+                  background=[("active", p["hover"])])
+        for w in ("TCheckbutton", "TRadiobutton"):
+            s.configure(w, indicatorbackground=p["field"], indicatorforeground=p["accent"],
+                        background=p["bg"])
+            s.map(w, background=[("active", p["bg"])],
+                  indicatorbackground=[("disabled", p["bg"]), ("pressed", p["hover"])],
+                  indicatorforeground=[("disabled", p["muted"])])
+        s.configure("TNotebook", background=p["bg"], bordercolor=p["border"])
+        # schmale Reiter wie im hellen Theme, sonst schneidet 'clam' bei 500 px die Namen ab
+        s.configure("TNotebook.Tab", background=p["button"], foreground=p["fg"],
+                    padding=(3, 1))
+        s.map("TNotebook.Tab", background=[("selected", p["bg"]), ("active", p["hover"])],
+              foreground=[("selected", p["accent"])], expand=[("selected", (0, 0, 0, 0))])
+        s.configure("Treeview", background=p["field"], fieldbackground=p["field"],
+                    foreground=p["fg"], bordercolor=p["border"])
+        s.map("Treeview", background=[("selected", p["sel"])],
+              foreground=[("selected", p["selfg"])])
+        s.configure("Treeview.Heading", background=p["button"], foreground=p["fg"],
+                    bordercolor=p["border"])
+        s.map("Treeview.Heading", background=[("active", p["hover"])])
+        s.configure("TScrollbar", background=p["button"], troughcolor=p["bg"],
+                    arrowcolor=p["fg"], bordercolor=p["border"])
+        s.map("TScrollbar", background=[("active", p["hover"])])
+        s.configure("TLabelframe", background=p["bg"], bordercolor=p["border"])
+        s.configure("TLabelframe.Label", background=p["bg"], foreground=p["fg"])
+        s.configure("TProgressbar", background=p["accent"], troughcolor=p["field"])
+        s.configure("Sash", background=p["border"])
+        text = {"bg": p["field"], "fg": p["fg"], "sel": p["sel"], "selfg": p["selfg"],
+                "error": p["error"], "muted": p["muted"]}
+        root_bg = p["bg"]
+    else:
+        s.theme_use(app.base_theme)
+        text = LIGHT_TEXT
+        root_bg = s.lookup(".", "background") or "SystemButtonFace"
+    s.configure("Error.TLabel", foreground=text["error"])
+    s.configure("Hint.TLabel", foreground=text["muted"])
+    app.configure(bg=root_bg)
+
+    MAP_COLORS.clear()
+    MAP_COLORS.update(MAP_PALETTES["dunkel" if dark else "hell"])
+
+    # Auswahlliste der Combobox (tk.Listbox) fuer neue und schon erzeugte Listen
+    for key, val in (("background", text["bg"]), ("foreground", text["fg"]),
+                     ("selectBackground", text["sel"]), ("selectForeground", text["selfg"])):
+        app.option_add(f"*TCombobox*Listbox.{key}", val)
+    for cb in app.comboboxes():
+        try:
+            popdown = app.tk.call("ttk::combobox::PopdownWindow", cb)
+            app.tk.call(f"{popdown}.f.l", "configure", "-background", text["bg"],
+                        "-foreground", text["fg"], "-selectbackground", text["sel"],
+                        "-selectforeground", text["selfg"])
+        except tk.TclError:
+            pass
+
+    app.messages.set_colors(text)
+    app.map.set_colors()
+
+
+# ----------------------------
 # Reiter: Route
 # ----------------------------
 class RoutePanel(ttk.Frame):
@@ -297,7 +403,7 @@ class RoutePanel(ttk.Frame):
     def _build_flight(self):
         """Reiter Route: Knoepfe oben, der Rest gehoert der Tabelle."""
         # Fehlerzeile ganz oben, nur sichtbar, wenn es einen Fehler gibt (Details: Reiter Meldungen)
-        self.l_error = ttk.Label(self, textvariable=self.v_error, foreground=ERROR_COLOR,
+        self.l_error = ttk.Label(self, textvariable=self.v_error, style="Error.TLabel",
                                  wraplength=460, justify="left")
         act = self.act = ttk.Frame(self)
         act.pack(fill="x")
@@ -893,7 +999,12 @@ class MessagesPanel(ttk.Frame):
         self.text.configure(yscrollcommand=ys.set)
         self.text.pack(side="left", fill="both", expand=True)
         ys.pack(side="right", fill="y")
-        self.text.tag_configure("err", foreground=ERROR_COLOR)
+        self.set_colors(LIGHT_TEXT)
+
+    def set_colors(self, c):
+        self.text.configure(background=c["bg"], foreground=c["fg"], insertbackground=c["fg"],
+                            selectbackground=c["sel"], selectforeground=c["selfg"])
+        self.text.tag_configure("err", foreground=c["error"])
 
     def log(self, msg, err=False):
         """Haengt eine Meldung an. Rueckgabe: der angezeigte Text."""
@@ -915,13 +1026,6 @@ class MessagesPanel(ttk.Frame):
 # ----------------------------
 # Reiter: Karte (Draufsicht der Route)
 # ----------------------------
-MAP_COLORS = {
-    "bg": "#ffffff", "frame": "#c0c0c0", "line": "#9aa5b1", "line_done": "#cfcfcf",
-    "point": "#1f5fa8", "done": "#b0b0b0", "start": "#2e7d32", "here": "#ff8c00",
-    "next": "#c62828", "sel": "#000000", "target": "#7b1fa2", "text": "#333333",
-    "hint": "#666666",
-}
-
 
 class RouteMap(ttk.Frame):
     """Draufsicht X/Z (Norden = Richtung Sagittarius A*). Koordinaten aus <Route>_coords.json.
@@ -947,7 +1051,7 @@ class RouteMap(ttk.Frame):
                                     highlightbackground=MAP_COLORS["frame"])
         c.pack(fill="both", expand=True, pady=(4, 0))
         ttk.Label(self, text="Mausrad: Zoom | Ziehen: verschieben | Klick: Zeile markieren | "
-                  "Doppelklick: alles zeigen", foreground=MAP_COLORS["hint"],
+                  "Doppelklick: alles zeigen", style="Hint.TLabel",
                   wraplength=460, justify="left").pack(anchor="w", pady=(4, 0))
         c.bind("<Configure>", lambda e: self.redraw())
         c.bind("<MouseWheel>", self._wheel)
@@ -958,6 +1062,11 @@ class RouteMap(ttk.Frame):
         c.bind("<Motion>", self._hover_at)
         c.bind("<Leave>", lambda e: self._set_hover(None))
         self.bind("<Map>", lambda e: self.redraw())  # Reiter wird sichtbar
+
+    def set_colors(self):
+        """Nach Theme-Wechsel: Canvas-Farben aus MAP_COLORS uebernehmen und neu zeichnen."""
+        self.canvas.configure(bg=MAP_COLORS["bg"], highlightbackground=MAP_COLORS["frame"])
+        self.redraw()
 
     # --- Daten ---
     def set_route(self, rows, coords_path):
@@ -1147,7 +1256,7 @@ class RouteMap(ttk.Frame):
         t = c.create_text(sx + dx, sy - 12, text=text, anchor=anchor, fill=MAP_COLORS["text"],
                           tags="hover")
         x0, y0, x1, y1 = c.bbox(t)
-        bg = c.create_rectangle(x0 - 3, y0 - 1, x1 + 3, y1 + 1, fill="#fffbe6",
+        bg = c.create_rectangle(x0 - 3, y0 - 1, x1 + 3, y1 + 1, fill=MAP_COLORS["tip"],
                                 outline=MAP_COLORS["frame"], tags="hover")
         c.tag_lower(bg, t)
 
@@ -1543,6 +1652,9 @@ class App(tk.Tk):
         self.v_status = tk.StringVar(value="Bereit.")
         self.v_live = tk.BooleanVar(value=self.settings.get("live", True))
         self.v_topmost = tk.BooleanVar(value=self.settings.get("topmost", True))
+        self.v_dark = tk.BooleanVar(value=self.settings.get("dark", False))
+        self.style = ttk.Style(self)
+        self.base_theme = self.style.theme_use()  # Windows-Standard fuer "hell"
         self.watcher = None
         bar = ttk.Frame(self)
         bar.pack(fill="x", side="bottom", padx=6, pady=6)
@@ -1551,6 +1663,9 @@ class App(tk.Tk):
                         command=self._on_live_toggle).pack(side="right", padx=(8, 0))
         ttk.Checkbutton(bar, text="Vordergrund", variable=self.v_topmost,
                         command=self._apply_topmost).pack(side="right", padx=(8, 0))
+        ttk.Checkbutton(bar, text="Dunkel", variable=self.v_dark,
+                        command=lambda: apply_theme(self, self.v_dark.get())).pack(
+            side="right", padx=(8, 0))
         ttk.Label(bar, textvariable=self.v_status, relief="sunken", anchor="w",
                   padding=(6, 2)).pack(fill="x", side="left", expand=True)
         self._apply_topmost()
@@ -1573,6 +1688,7 @@ class App(tk.Tk):
         tab = self.settings.get("tab", "route")
         if tab in self.TABS:
             self.nb.select(self.TABS.index(tab))
+        apply_theme(self, self.v_dark.get())
 
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         # Journals im Hintergrund lesen, sobald das Fenster steht
@@ -1582,6 +1698,10 @@ class App(tk.Tk):
 
     def status(self, text):
         self.v_status.set(f"{datetime.now():%H:%M:%S}  {text}")
+
+    def comboboxes(self):
+        """Alle Comboboxen (deren Auswahlliste ist ein tk-Widget und braucht eigene Farben)."""
+        return [self.route.c_target]
 
     # --- Live-Modus ---
     def set_watcher(self, watcher, current_system):
@@ -1621,6 +1741,7 @@ class App(tk.Tk):
         self.settings["geometry"] = self.geometry()
         self.settings["live"] = self.v_live.get()
         self.settings["topmost"] = self.v_topmost.get()
+        self.settings["dark"] = self.v_dark.get()
         save_settings(self.settings)
 
     def on_close(self):

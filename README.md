@@ -71,7 +71,8 @@ Verkauf von selbst; die Statistik bleibt beim Knopf „Aktualisieren“.
 
 Fehler erscheinen rot oben im Reiter „Route“; alle Meldungen der letzten Berechnung
 (Spansh-Fortschritt, Hinweise, Fehler) stehen im Reiter „Meldungen“. „Immer im Vordergrund“
-(unten rechts, Standard an) hält das Fenster über Elite im rahmenlosen Fenstermodus.
+(unten rechts, Standard an) hält das Fenster über Elite im rahmenlosen Fenstermodus. Der Haken
+„Dunkel“ daneben schaltet auf ein dunkles Farbschema (bleibt gespeichert).
 
 Ohne Oberfläche (Terminal): `python optimizer.py` ohne Argumente.
 Dann wird der neueste Spansh-Export gesucht (Downloads + Projektordner) und die aktuelle
