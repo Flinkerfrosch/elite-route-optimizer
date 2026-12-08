@@ -13,9 +13,11 @@ Hauptweg ist die tkinter-Oberfläche `gui.py` (offen: 2c Karte, 2d dunkles Theme
 - `onhand.py`: aktuell mitgeführte, unverkaufte Proben (Bestand über alle Journals)
 - `stats.py`: Session-Statistik (Proben/h, Sprünge, Verkäufe, Credits/h)
 - Die drei Skripte sind nur Kommandozeilen-Hüllen (argparse + Ausgabe) um `exobio_core`.
-- `gui.py` / `gui.bat`: tkinter-Oberfläche mit Reitern Route / Proben an Bord / Statistik /
-  Meldungen (`RoutePanel`, `OnhandPanel`, `StatsPanel`, `MessagesPanel` bekommen beliebige
-  Eltern-Frames). `RoutePanel.log` schreibt in `MessagesPanel`; FEHLER zusätzlich als rote Zeile
+- `gui.py` / `gui.bat`: tkinter-Oberfläche mit Reitern Route / Einstellungen / Proben an Bord /
+  Statistik / Meldungen (`RoutePanel`, `OnhandPanel`, `StatsPanel`, `MessagesPanel` bekommen
+  beliebige Eltern-Frames). `RoutePanel` baut zwei Seiten: `_build_flight` = Reiter Route
+  (Flugansicht: Knöpfe oben, Rest Tabelle, schmal ziehbar bis ~480 px) und `_build_settings` =
+  `settings_page` für den Reiter Einstellungen (einspaltig). `RoutePanel.log` schreibt in `MessagesPanel`; FEHLER zusätzlich als rote Zeile
   oben im Reiter Route (`l_error`, verschwindet bei der nächsten Berechnung) und in der
   Statusleiste. „Immer im Vordergrund“ (`-topmost`, Standard an). Layout schlank halten, keine
   Platz-Tricks beim Verkleinern (Nutzerwunsch). Langsames

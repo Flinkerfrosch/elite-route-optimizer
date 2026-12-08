@@ -175,155 +175,156 @@ class RoutePanel(ttk.Frame):
         self.progress_name = s.get("progress")  # letztes erreichtes System der Route (Name)
         self.v_autocopy = tk.BooleanVar(value=s.get("autocopy", True))
 
-        self._build(targets)
+        self._build(targets, parent)
         self._update_states()
         self.find_csv()
         self.read_position()
         self.load_existing_route()
 
     # --- Aufbau ---
-    def _build(self, targets):
-        form = self.form = ttk.LabelFrame(self, text="Einstellungen", padding=8)
-        form.pack(fill="x")
+    def _build(self, targets, notebook):
+        self._build_settings(targets, notebook)
+        self._build_flight()
+
+    def _build_settings(self, targets, notebook):
+        """Reiter Einstellungen: einspaltig, damit das Fenster schmal sein darf (~480 px)."""
+        page = self.settings_page = ttk.Frame(notebook, padding=8)
+        form = self.form = ttk.Frame(page)
+        form.pack(fill="x", anchor="n")
         form.columnconfigure(1, weight=1)
+        IND = (22, 0)  # Einrueckung unter einem Auswahlknopf
         r = 0
 
-        ttk.Label(form, text="Quelle:").grid(row=r, column=0, sticky="nw")
-        src = ttk.Frame(form)
-        src.grid(row=r, column=1, columnspan=2, sticky="ew")
-        src.columnconfigure(2, weight=1)
-        ttk.Radiobutton(src, text="Spansh-Suche online", value="spansh",
-                        variable=self.v_source, command=self._update_states
-                        ).grid(row=0, column=0, sticky="w")
-        online = ttk.Frame(src)
-        online.grid(row=0, column=1, columnspan=2, sticky="w")
-        ttk.Label(online, text="max. Bodies (naechste zuerst):").pack(side="left",
-                                                                       padx=(8, 4))
-        self.s_max_bodies = ttk.Spinbox(online, from_=500, to=core.SPANSH_MAX_BODIES,
+        def head(text):
+            nonlocal r
+            ttk.Label(form, text=text, font=("TkDefaultFont", 9, "bold")).grid(
+                row=r, column=0, columnspan=2, sticky="w", pady=(10 if r else 0, 2))
+            r += 1
+
+        def line(widget, pady: "int | tuple[int, int]" = 1, **kw):
+            nonlocal r
+            widget.grid(row=r, column=0, columnspan=2, sticky="w", pady=pady, **kw)
+            r += 1
+            return widget
+
+        head("Quelle")
+        line(ttk.Radiobutton(form, text="Spansh-Suche online", value="spansh",
+                             variable=self.v_source, command=self._update_states))
+        f = line(ttk.Frame(form), padx=IND)
+        ttk.Label(f, text="max. Bodies (naechste zuerst):").pack(side="left")
+        self.s_max_bodies = ttk.Spinbox(f, from_=500, to=core.SPANSH_MAX_BODIES,
                                         increment=500, width=7,
                                         textvariable=self.v_max_bodies)
-        self.s_max_bodies.pack(side="left")
-        ttk.Label(src, text="    eigener Link (leer = eingebaut):").grid(
-            row=1, column=0, sticky="w")
-        self.e_spansh_url = ttk.Entry(src, textvariable=self.v_spansh_url, width=40)
-        self.e_spansh_url.grid(row=1, column=1, columnspan=2, sticky="ew", padx=(8, 0))
-        ttk.Radiobutton(src, text="Spansh-Export (CSV):", value="csv",
-                        variable=self.v_source, command=self._update_states
-                        ).grid(row=2, column=0, sticky="w", pady=(4, 0))
-        # Knoepfe vor dem Dateinamen: bei schmalem Fenster wird nur der Name abgeschnitten
-        ttk.Label(src, textvariable=self.v_csv_label).grid(row=2, column=2, sticky="w",
-                                                           padx=(8, 0), pady=(4, 0))
-        btns = ttk.Frame(src)
-        btns.grid(row=2, column=1, sticky="w", padx=(8, 0), pady=(4, 0))
-        self.b_find_csv = ttk.Button(btns, text="Neuesten suchen", command=self.find_csv)
+        self.s_max_bodies.pack(side="left", padx=(4, 0))
+        line(ttk.Label(form, text="eigener Link (leer = eingebaute Filter):"), padx=IND)
+        self.e_spansh_url = ttk.Entry(form, textvariable=self.v_spansh_url, width=44)
+        line(self.e_spansh_url, padx=IND)
+        line(ttk.Radiobutton(form, text="Spansh-Export (CSV)", value="csv",
+                             variable=self.v_source, command=self._update_states),
+             pady=(6, 1))
+        f = line(ttk.Frame(form), padx=IND)
+        self.b_find_csv = ttk.Button(f, text="Neuesten suchen", command=self.find_csv)
         self.b_find_csv.pack(side="left")
-        self.b_choose_csv = ttk.Button(btns, text="Datei waehlen ...", command=self.choose_csv)
+        self.b_choose_csv = ttk.Button(f, text="Datei waehlen ...", command=self.choose_csv)
         self.b_choose_csv.pack(side="left", padx=(4, 0))
-        r += 1
+        line(ttk.Label(form, textvariable=self.v_csv_label), padx=IND)
 
-        ttk.Label(form, text="Start:").grid(row=r, column=0, sticky="nw", pady=(6, 0))
-        start = ttk.Frame(form)
-        start.grid(row=r, column=1, columnspan=2, sticky="w", pady=(6, 0))
-        ttk.Radiobutton(start, text="Aktuelle Position aus Journal:", value="auto",
-                        variable=self.v_start_mode, command=self._update_states
-                        ).grid(row=0, column=0, sticky="w")
-        ttk.Label(start, textvariable=self.v_auto_pos).grid(row=0, column=1, columnspan=4,
-                                                            sticky="w")
-        ttk.Radiobutton(start, text="System:", value="name", variable=self.v_start_mode,
-                        command=self._update_states).grid(row=1, column=0, sticky="w")
-        self.e_start_name = ttk.Entry(start, textvariable=self.v_start_name, width=40)
-        self.e_start_name.grid(row=1, column=1, columnspan=4, sticky="w")
-        ttk.Radiobutton(start, text="Koordinaten X / Y / Z:", value="coords",
-                        variable=self.v_start_mode, command=self._update_states
-                        ).grid(row=2, column=0, sticky="w")
+        head("Start")
+        f = line(ttk.Frame(form))
+        ttk.Radiobutton(f, text="Aktuelle Position:", value="auto", variable=self.v_start_mode,
+                        command=self._update_states).pack(side="left")
+        ttk.Label(f, textvariable=self.v_auto_pos).pack(side="left", padx=(4, 0))
+        f = line(ttk.Frame(form))
+        ttk.Radiobutton(f, text="System:", value="name", variable=self.v_start_mode,
+                        command=self._update_states).pack(side="left")
+        self.e_start_name = ttk.Entry(f, textvariable=self.v_start_name, width=34)
+        self.e_start_name.pack(side="left", padx=(4, 0))
+        line(ttk.Radiobutton(form, text="Koordinaten X / Y / Z:", value="coords",
+                             variable=self.v_start_mode, command=self._update_states))
+        f = line(ttk.Frame(form), padx=IND)
         self.e_start_xyz = []
-        for i, v in enumerate(self.v_start_xyz):
-            e = ttk.Entry(start, textvariable=v, width=12)
-            e.grid(row=2, column=1 + i, sticky="w", padx=(0, 4))
+        for v in self.v_start_xyz:
+            e = ttk.Entry(f, textvariable=v, width=11)
+            e.pack(side="left", padx=(0, 4))
             self.e_start_xyz.append(e)
-        r += 1
 
-        ttk.Label(form, text="Min. Bodies pro System:").grid(row=r, column=0, sticky="w",
-                                                              pady=(6, 0))
-        ttk.Spinbox(form, from_=1, to=50, width=5, textvariable=self.v_min_bodies
-                    ).grid(row=r, column=1, sticky="w", pady=(6, 0))
-        r += 1
-
-        ttk.Label(form, text="Modus:").grid(row=r, column=0, sticky="nw", pady=(6, 0))
-        mode = ttk.Frame(form)
-        mode.grid(row=r, column=1, columnspan=2, sticky="w", pady=(6, 0))
-        ttk.Radiobutton(mode, text="Alle Ziele (kuerzeste Rundroute)", value="alle",
-                        variable=self.v_mode, command=self._update_states
-                        ).grid(row=0, column=0, columnspan=5, sticky="w")
-        ttk.Radiobutton(mode, text="Korridor Richtung:", value="korridor",
-                        variable=self.v_mode, command=self._update_states
-                        ).grid(row=1, column=0, sticky="w")
-        self.c_target = ttk.Combobox(mode, textvariable=self.v_target, values=targets,
-                                     state="readonly", width=20)
-        self.c_target.grid(row=1, column=1, columnspan=2, sticky="w")
+        head("Ziele")
+        f = line(ttk.Frame(form))
+        ttk.Label(f, text="Min. Bodies pro System:").pack(side="left")
+        ttk.Spinbox(f, from_=1, to=50, width=5, textvariable=self.v_min_bodies
+                    ).pack(side="left", padx=(4, 0))
+        line(ttk.Radiobutton(form, text="Alle Ziele (kuerzeste Route)", value="alle",
+                             variable=self.v_mode, command=self._update_states),
+             pady=(4, 1))
+        f = line(ttk.Frame(form))
+        ttk.Radiobutton(f, text="Korridor Richtung:", value="korridor", variable=self.v_mode,
+                        command=self._update_states).pack(side="left")
+        self.c_target = ttk.Combobox(f, textvariable=self.v_target, values=targets,
+                                     state="readonly", width=18)
+        self.c_target.pack(side="left", padx=(4, 0))
         self.c_target.bind("<<ComboboxSelected>>", lambda e: self._update_states())
-        ttk.Label(mode, text="max. seitlich (ly, leer = egal):").grid(row=1, column=3,
-                                                                    sticky="e", padx=(12, 4))
-        self.e_korridor = ttk.Entry(mode, textvariable=self.v_korridor, width=8)
-        self.e_korridor.grid(row=1, column=4, sticky="w")
-        ttk.Label(mode, text="Ziel X / Y / Z:").grid(row=2, column=0, sticky="e", padx=(0, 4))
+        f = line(ttk.Frame(form), padx=IND)
+        ttk.Label(f, text="max. seitlich (ly, leer = egal):").pack(side="left")
+        self.e_korridor = ttk.Entry(f, textvariable=self.v_korridor, width=8)
+        self.e_korridor.pack(side="left", padx=(4, 0))
+        f = line(ttk.Frame(form), padx=IND)
+        ttk.Label(f, text="Ziel X / Y / Z:").pack(side="left", padx=(0, 4))
         self.e_target_xyz = []
-        for i, v in enumerate(self.v_target_xyz):
-            e = ttk.Entry(mode, textvariable=v, width=12)
-            e.grid(row=2, column=1 + i, sticky="w", padx=(0, 4))
+        for v in self.v_target_xyz:
+            e = ttk.Entry(f, textvariable=v, width=11)
+            e.pack(side="left", padx=(0, 4))
             self.e_target_xyz.append(e)
-        r += 1
-
-        excl = ttk.Frame(form)
-        excl.grid(row=r, column=0, columnspan=3, sticky="w", pady=(6, 0))
-        ttk.Checkbutton(excl, text="Systeme auslassen, in denen ich in den letzten",
-                        variable=self.v_exclude, command=self._update_states
-                        ).pack(side="left")
-        self.s_exclude_days = ttk.Spinbox(excl, from_=1, to=3650, width=6,
+        f = line(ttk.Frame(form), pady=(6, 1))
+        ttk.Checkbutton(f, text="Besuchte Systeme auslassen: letzte", variable=self.v_exclude,
+                        command=self._update_states).pack(side="left")
+        self.s_exclude_days = ttk.Spinbox(f, from_=1, to=3650, width=6,
                                           textvariable=self.v_exclude_days)
         self.s_exclude_days.pack(side="left", padx=4)
-        ttk.Label(excl, text="Tagen war").pack(side="left")
-        r += 1
+        ttk.Label(f, text="Tage").pack(side="left")
 
-        ttk.Label(form, text="Ausgabedatei:").grid(row=r, column=0, sticky="w", pady=(6, 0))
-        ttk.Entry(form, textvariable=self.v_out, width=40).grid(row=r, column=1, sticky="w",
-                                                                 pady=(6, 0))
-        r += 1
+        head("Ausgabe")
+        f = line(ttk.Frame(form))
+        ttk.Label(f, text="Datei:").pack(side="left")
+        ttk.Entry(f, textvariable=self.v_out, width=30).pack(side="left", padx=(4, 0))
 
-        act = ttk.Frame(form)
-        act.grid(row=r, column=0, columnspan=3, sticky="ew", pady=(10, 0))
+        line(ttk.Button(form, text="Route berechnen", command=self.compute_from_settings),
+             pady=(14, 0))
+
+    def _build_flight(self):
+        """Reiter Route: Knoepfe oben, der Rest gehoert der Tabelle."""
+        # Fehlerzeile ganz oben, nur sichtbar, wenn es einen Fehler gibt (Details: Reiter Meldungen)
+        self.l_error = ttk.Label(self, textvariable=self.v_error, foreground=ERROR_COLOR,
+                                 wraplength=460, justify="left")
+        act = self.act = ttk.Frame(self)
+        act.pack(fill="x")
         self.b_compute = ttk.Button(act, text="Route berechnen", command=self.compute)
         self.b_compute.pack(side="left")
         ttk.Button(act, text="Route laden ...", command=self.choose_route).pack(
             side="left", padx=(6, 0))
-        self.progress = ttk.Progressbar(act, mode="indeterminate", length=160)
-
-        # Ergebnis
-        res = ttk.LabelFrame(self, text="Route", padding=8)
-        res.pack(fill="both", expand=True, pady=(8, 0))
-        top = ttk.Frame(res)
-        top.pack(fill="x")
-        ttk.Label(top, textvariable=self.v_summary).pack(side="left")
-        ttk.Button(top, text="Naechstes System kopieren", command=self.copy_next).pack(
-            side="right")
-        ttk.Checkbutton(top, text="Nach Sprung automatisch kopieren (bei Live)",
-                        variable=self.v_autocopy).pack(side="right", padx=(0, 12))
-        ttk.Label(res, text="Doppelklick auf eine Zeile kopiert den Systemnamen.",
-                  foreground="gray").pack(anchor="w")
-        frame, self.tree = make_tree(res, [
-            ("st", "", 30, "center", False),
-            ("nr", "Nr", 45, "e", False),
-            ("system", "System", 260, "w", True),
-            ("bodies", "Bodies", 60, "e", False),
-            ("jump", "Sprung (ly)", 85, "e", False),
-            ("names", "Body-Namen", 300, "w", True),
+        self.progress = ttk.Progressbar(act, mode="indeterminate", length=120)
+        f = ttk.Frame(self)
+        f.pack(fill="x", pady=(6, 0))
+        ttk.Button(f, text="Naechstes System kopieren", command=self.copy_next).pack(
+            side="left")
+        ttk.Checkbutton(f, text="Nach Sprung automatisch kopieren",
+                        variable=self.v_autocopy).pack(side="left", padx=(10, 0))
+        ttk.Label(self, textvariable=self.v_summary, wraplength=460, justify="left").pack(
+            fill="x", pady=(6, 0))
+        frame, self.tree = make_tree(self, [
+            ("st", "", 26, "center", False),
+            ("nr", "Nr", 36, "e", False),
+            ("system", "System", 200, "w", True),
+            ("bodies", "Bodies", 50, "e", False),
+            ("jump", "Sprung", 60, "e", False),
+            ("names", "Body-Namen", 220, "w", True),
         ])
         frame.pack(fill="both", expand=True, pady=(4, 0))
         self.tree.bind("<Double-1>", self._on_double_click)
 
-        # Fehlerzeile ganz oben, nur sichtbar, wenn es einen Fehler gibt (Details: Reiter Meldungen)
-        self.l_error = ttk.Label(self, textvariable=self.v_error, foreground=ERROR_COLOR,
-                                 wraplength=760, justify="left")
+    def compute_from_settings(self):
+        """Knopf im Reiter Einstellungen: zur Route wechseln und berechnen."""
+        self.app.nb.select(self)
+        self.compute()
 
     def _update_states(self):
         online = self.v_source.get() == "spansh"
@@ -351,7 +352,7 @@ class RoutePanel(ttk.Frame):
             first = msg.splitlines()[0]
             self.v_error.set(f"{first}   (Details im Reiter Meldungen)")
             if not self.l_error.winfo_manager():
-                self.l_error.pack(fill="x", pady=(0, 6), before=self.form)
+                self.l_error.pack(fill="x", pady=(0, 6), before=self.act)
             self.app.status(first)
 
     def clear_log(self):
@@ -862,7 +863,8 @@ class StatsPanel(ttk.Frame):
         if t["entries"]:
             total = t["base"] + t["bonus"]
             lines.append(f"Verkauft: {t['entries']} Eintraege | Basis {core.fmt_cr(t['base'])}"
-                         f" | Bonus {core.fmt_cr(t['bonus'])} | Gesamt {core.fmt_cr(total)}"
+                         f" | Bonus {core.fmt_cr(t['bonus'])}")
+            lines.append(f"Gesamt {core.fmt_cr(total)}"
                          f" | Credits/h {core.fmt_cr(int(total / t['active_h']))}")
         self.v_total.set("\n".join(lines))
 
@@ -905,14 +907,14 @@ class MessagesPanel(ttk.Frame):
 # Hauptfenster
 # ----------------------------
 class App(tk.Tk):
-    TABS = ("route", "proben", "statistik", "meldungen")
+    TABS = ("route", "einstellungen", "proben", "statistik", "meldungen")
 
     def __init__(self):
         super().__init__()
         self.title("Exobiologie-Werkzeuge")
         self.settings = load_settings()
-        self.geometry(self.settings.get("geometry", "1100x800"))
-        self.minsize(800, 600)
+        self.geometry(self.settings.get("geometry", "560x760"))
+        self.minsize(480, 360)
         self.report_callback_exception = self._on_exception
 
         # Statusleiste zuerst packen, damit sie beim Verkleinern sichtbar bleibt
@@ -922,9 +924,10 @@ class App(tk.Tk):
         self.watcher = None
         bar = ttk.Frame(self)
         bar.pack(fill="x", side="bottom", padx=6, pady=6)
-        ttk.Checkbutton(bar, text="Live (Journal beobachten)", variable=self.v_live,
+        # Haken zuerst packen: bei schmalem Fenster schrumpft der Statustext, nicht die Haken
+        ttk.Checkbutton(bar, text="Live", variable=self.v_live,
                         command=self._on_live_toggle).pack(side="right", padx=(8, 0))
-        ttk.Checkbutton(bar, text="Immer im Vordergrund", variable=self.v_topmost,
+        ttk.Checkbutton(bar, text="Vordergrund", variable=self.v_topmost,
                         command=self._apply_topmost).pack(side="right", padx=(8, 0))
         ttk.Label(bar, textvariable=self.v_status, relief="sunken", anchor="w",
                   padding=(6, 2)).pack(fill="x", side="left", expand=True)
@@ -937,6 +940,7 @@ class App(tk.Tk):
         self.onhand = OnhandPanel(self.nb, self)
         self.stats = StatsPanel(self.nb, self)
         self.nb.add(self.route, text="Route")
+        self.nb.add(self.route.settings_page, text="Einstellungen")
         self.nb.add(self.onhand, text="Proben an Bord")
         self.nb.add(self.stats, text="Statistik")
         self.nb.add(self.messages, text="Meldungen")

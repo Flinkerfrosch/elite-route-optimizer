@@ -9,7 +9,9 @@ Elite starten, dann Doppelklick auf **`gui.bat`**. Das Fenster bleibt die ganze 
 
 ## 2. Route berechnen
 
-Reiter „Route“ → Quelle **„Spansh-Suche online“** (Standard) → **„Route berechnen“**.
+Reiter „Einstellungen“ → Quelle **„Spansh-Suche online“** (Standard) → **„Route berechnen“**.
+Die Route erscheint im Reiter „Route“ (Flugansicht); dort berechnet „Route berechnen“ später
+mit denselben Einstellungen neu.
 Die Bodies kommen direkt von Spansh, rund um deine aktuelle Position, mit den eingebauten
 Filtern. Ist die Route zu lang: „max. Bodies“ kleiner stellen (z. B. 500 oder 1000).
 

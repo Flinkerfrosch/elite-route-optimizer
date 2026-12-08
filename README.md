@@ -54,11 +54,12 @@ Für Korridor-Routen zu fernen Zielen ist der Export besser (online kommen nur d
 
 ## Schritt 2: Route berechnen
 
-**Mit Oberfläche: Doppelklick auf `gui.bat`.** Reiter „Route“: Quelle „Spansh-Suche online“
-(Standard) oder „Spansh-Export (CSV)“; Export und Position werden automatisch gefunden,
-Einstellungen wie unten per Klick, „Route berechnen“ schreibt `route.csv`
-und zeigt die Route als Tabelle. „Nächstes System kopieren“ legt bei jedem Klick das nächste
-Ziel in die Zwischenablage, Doppelklick auf eine Zeile kopiert genau dieses System.
+**Mit Oberfläche: Doppelklick auf `gui.bat`.** Reiter „Einstellungen“: Quelle „Spansh-Suche
+online“ (Standard) oder „Spansh-Export (CSV)“; Export und Position werden automatisch gefunden,
+Start, Ziele und Ausgabe wie unten per Klick. „Route berechnen“ (in den Einstellungen oder oben
+im Reiter „Route“) schreibt `route.csv` und zeigt die Route im Reiter „Route“ als Tabelle; der
+Reiter ist die schlanke Flugansicht und lässt sich schmal ziehen. „Nächstes System kopieren“
+legt bei jedem Klick das nächste Ziel in die Zwischenablage, Doppelklick auf eine Zeile kopiert genau dieses System.
 „Route laden …“ zeigt eine vorhandene `route.csv` an. Die Reiter „Proben an Bord“ und
 „Statistik“ entsprechen `onhand.py` und `stats.py`.
 
