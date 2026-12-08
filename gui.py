@@ -26,6 +26,7 @@ import exobio_core as core
 APP_DIR = Path(__file__).resolve().parent
 SETTINGS_FILE = APP_DIR / "gui_settings.json"
 OWN_COORDS = "Eigene Koordinaten"
+ERROR_COLOR = "#b00020"
 MARK_DONE, MARK_HERE, MARK_NEXT = "\u2713", "\u25cf", "\u25ba"  # Haken, Punkt, Pfeil
 LIVE_INTERVAL_MS = 2000
 LIVE_REFRESH_EVENTS = {"Commander", "ScanOrganic", "SellOrganicData", "Died"}
@@ -168,6 +169,7 @@ class RoutePanel(ttk.Frame):
         self.v_csv_label = tk.StringVar(value="(wird gesucht ...)")
         self.v_auto_pos = tk.StringVar(value="(wird gelesen ...)")
         self.v_summary = tk.StringVar(value="")
+        self.v_error = tk.StringVar(value="")
         self.current_system = None  # aktuelle Position aus dem Journal (Name)
         self.last_selected = s.get("selected")  # zuletzt markiertes System (Name)
         self.progress_name = s.get("progress")  # letztes erreichtes System der Route (Name)
@@ -181,7 +183,7 @@ class RoutePanel(ttk.Frame):
 
     # --- Aufbau ---
     def _build(self, targets):
-        form = ttk.LabelFrame(self, text="Einstellungen", padding=8)
+        form = self.form = ttk.LabelFrame(self, text="Einstellungen", padding=8)
         form.pack(fill="x")
         form.columnconfigure(1, weight=1)
         r = 0
@@ -319,15 +321,9 @@ class RoutePanel(ttk.Frame):
         frame.pack(fill="both", expand=True, pady=(4, 0))
         self.tree.bind("<Double-1>", self._on_double_click)
 
-        logf = ttk.LabelFrame(self, text="Meldungen", padding=4)
-        logf.pack(fill="x", pady=(8, 0))
-        self.log_text = tk.Text(logf, height=6, wrap="word", state="disabled",
-                                font="TkDefaultFont", relief="flat")
-        ys = ttk.Scrollbar(logf, orient="vertical", command=self.log_text.yview)
-        self.log_text.configure(yscrollcommand=ys.set)
-        self.log_text.pack(side="left", fill="both", expand=True)
-        ys.pack(side="right", fill="y")
-        self.log_text.tag_configure("err", foreground="#b00020")
+        # Fehlerzeile ganz oben, nur sichtbar, wenn es einen Fehler gibt (Details: Reiter Meldungen)
+        self.l_error = ttk.Label(self, textvariable=self.v_error, foreground=ERROR_COLOR,
+                                 wraplength=760, justify="left")
 
     def _update_states(self):
         online = self.v_source.get() == "spansh"
@@ -349,18 +345,19 @@ class RoutePanel(ttk.Frame):
 
     # --- Meldungen ---
     def log(self, msg, err=False):
-        msg = msg.strip("\n")
-        if err and not msg.startswith(("FEHLER", "HINWEIS")):
-            msg = "HINWEIS: " + msg
-        self.log_text.configure(state="normal")
-        self.log_text.insert("end", msg + "\n", "err" if err else ())
-        self.log_text.see("end")
-        self.log_text.configure(state="disabled")
+        """Meldung in den Reiter Meldungen; FEHLER zusaetzlich oben im Reiter Route."""
+        msg = self.app.messages.log(msg, err)
+        if msg.startswith("FEHLER"):
+            first = msg.splitlines()[0]
+            self.v_error.set(f"{first}   (Details im Reiter Meldungen)")
+            if not self.l_error.winfo_manager():
+                self.l_error.pack(fill="x", pady=(0, 6), before=self.form)
+            self.app.status(first)
 
     def clear_log(self):
-        self.log_text.configure(state="normal")
-        self.log_text.delete("1.0", "end")
-        self.log_text.configure(state="disabled")
+        self.app.messages.clear()
+        self.v_error.set("")
+        self.l_error.pack_forget()
 
     # --- CSV und Position ---
     def find_csv(self):
@@ -564,7 +561,7 @@ class RoutePanel(ttk.Frame):
         if route is None:
             # Alte Route nicht stehen lassen, sonst sieht es aus, als waere sie neu
             self.show_rows([])
-            self.v_summary.set("Keine Route berechnet (siehe Meldungen), "
+            self.v_summary.set("Keine Route berechnet (siehe Reiter Meldungen), "
                                "Ausgabedatei unveraendert.")
             return
         st = result["stats"]
@@ -871,10 +868,44 @@ class StatsPanel(ttk.Frame):
 
 
 # ----------------------------
+# Reiter: Meldungen
+# ----------------------------
+class MessagesPanel(ttk.Frame):
+    """Meldungen der letzten Routenberechnung (Fortschritt, Hinweise, Fehler)."""
+
+    def __init__(self, parent, app):
+        super().__init__(parent, padding=8)
+        self.app = app
+        self.text = tk.Text(self, wrap="word", state="disabled", font="TkDefaultFont",
+                            relief="flat")
+        ys = ttk.Scrollbar(self, orient="vertical", command=self.text.yview)
+        self.text.configure(yscrollcommand=ys.set)
+        self.text.pack(side="left", fill="both", expand=True)
+        ys.pack(side="right", fill="y")
+        self.text.tag_configure("err", foreground=ERROR_COLOR)
+
+    def log(self, msg, err=False):
+        """Haengt eine Meldung an. Rueckgabe: der angezeigte Text."""
+        msg = msg.strip("\n")
+        if err and not msg.startswith(("FEHLER", "HINWEIS")):
+            msg = "HINWEIS: " + msg
+        self.text.configure(state="normal")
+        self.text.insert("end", msg + "\n", "err" if err else ())
+        self.text.see("end")
+        self.text.configure(state="disabled")
+        return msg
+
+    def clear(self):
+        self.text.configure(state="normal")
+        self.text.delete("1.0", "end")
+        self.text.configure(state="disabled")
+
+
+# ----------------------------
 # Hauptfenster
 # ----------------------------
 class App(tk.Tk):
-    TABS = ("route", "proben", "statistik")
+    TABS = ("route", "proben", "statistik", "meldungen")
 
     def __init__(self):
         super().__init__()
@@ -887,22 +918,28 @@ class App(tk.Tk):
         # Statusleiste zuerst packen, damit sie beim Verkleinern sichtbar bleibt
         self.v_status = tk.StringVar(value="Bereit.")
         self.v_live = tk.BooleanVar(value=self.settings.get("live", True))
+        self.v_topmost = tk.BooleanVar(value=self.settings.get("topmost", True))
         self.watcher = None
         bar = ttk.Frame(self)
         bar.pack(fill="x", side="bottom", padx=6, pady=6)
         ttk.Checkbutton(bar, text="Live (Journal beobachten)", variable=self.v_live,
                         command=self._on_live_toggle).pack(side="right", padx=(8, 0))
+        ttk.Checkbutton(bar, text="Immer im Vordergrund", variable=self.v_topmost,
+                        command=self._apply_topmost).pack(side="right", padx=(8, 0))
         ttk.Label(bar, textvariable=self.v_status, relief="sunken", anchor="w",
                   padding=(6, 2)).pack(fill="x", side="left", expand=True)
+        self._apply_topmost()
 
         self.nb = ttk.Notebook(self)
         self.nb.pack(fill="both", expand=True, padx=6, pady=(6, 0))
+        self.messages = MessagesPanel(self.nb, self)  # zuerst: RoutePanel meldet hierhin
         self.route = RoutePanel(self.nb, self)
         self.onhand = OnhandPanel(self.nb, self)
         self.stats = StatsPanel(self.nb, self)
         self.nb.add(self.route, text="Route")
         self.nb.add(self.onhand, text="Proben an Bord")
         self.nb.add(self.stats, text="Statistik")
+        self.nb.add(self.messages, text="Meldungen")
         tab = self.settings.get("tab", "route")
         if tab in self.TABS:
             self.nb.select(self.TABS.index(tab))
@@ -922,6 +959,10 @@ class App(tk.Tk):
         self.watcher = watcher
         if current_system:
             self.route.on_position(current_system)
+
+    def _apply_topmost(self):
+        """Fenster ueber dem Spiel halten (Elite im rahmenlosen Fenstermodus)."""
+        self.attributes("-topmost", self.v_topmost.get())
 
     def _on_live_toggle(self):
         self.status("Live an: Proben und Routenfortschritt folgen dem Journal."
@@ -948,6 +989,7 @@ class App(tk.Tk):
         self.settings["tab"] = self.TABS[self.nb.index(self.nb.select())]
         self.settings["geometry"] = self.geometry()
         self.settings["live"] = self.v_live.get()
+        self.settings["topmost"] = self.v_topmost.get()
         save_settings(self.settings)
 
     def on_close(self):

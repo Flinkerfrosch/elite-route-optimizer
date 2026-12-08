@@ -13,7 +13,7 @@ Ausgabe: Anzahl pro Art/Variante, Liste mit Uhrzeit (Ortszeit) und Koerper,
 plus eine evtl. angefangene Probe (1/3 oder 2/3).
 
 Usage:
-    Doppelklick auf onhand.py oder onhand.bat  -> Fenster bleibt offen bis Enter
+    Doppelklick auf onhand.py  -> Fenster bleibt offen bis Enter
     python onhand.py --no-pause                 -> ohne Warten (fuer Terminal/Skripte)
 
 Journal-Ordner wird automatisch gefunden; abweichend per Umgebungsvariable

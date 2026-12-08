@@ -6,15 +6,19 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Werkzeuge für Exobiologie in Elite Dangerous (Windows, Python 3). Kein Paket, kein Build,
 kein Linter. Einzige optionale Abhängigkeit: `requests` (nur für den EDSM-Fallback).
-Eine tkinter-GUI ist in Arbeit (Plan: Phasen 1a/1b Kern, 2a–2d GUI).
+Hauptweg ist die tkinter-Oberfläche `gui.py` (offen: 2c Karte, 2d dunkles Theme).
 
 - `exobio_core.py`: die gesamte Logik (Route, Proben, Statistik, Journal-Lesen)
 - `optimizer.py`: Spansh-Bodysuche (CSV) → gefilterte, optimierte Route → `route.csv` für das EDMC-Plugin SpanshRouter
 - `onhand.py`: aktuell mitgeführte, unverkaufte Proben (Bestand über alle Journals)
 - `stats.py`: Session-Statistik (Proben/h, Sprünge, Verkäufe, Credits/h)
 - Die drei Skripte sind nur Kommandozeilen-Hüllen (argparse + Ausgabe) um `exobio_core`.
-- `gui.py` / `gui.bat`: tkinter-Oberfläche mit Reitern Route / Proben an Bord / Statistik
-  (`RoutePanel`, `OnhandPanel`, `StatsPanel` bekommen beliebige Eltern-Frames). Langsames
+- `gui.py` / `gui.bat`: tkinter-Oberfläche mit Reitern Route / Proben an Bord / Statistik /
+  Meldungen (`RoutePanel`, `OnhandPanel`, `StatsPanel`, `MessagesPanel` bekommen beliebige
+  Eltern-Frames). `RoutePanel.log` schreibt in `MessagesPanel`; FEHLER zusätzlich als rote Zeile
+  oben im Reiter Route (`l_error`, verschwindet bei der nächsten Berechnung) und in der
+  Statusleiste. „Immer im Vordergrund“ (`-topmost`, Standard an). Layout schlank halten, keine
+  Platz-Tricks beim Verkleinern (Nutzerwunsch). Langsames
   (Route berechnen, alle Journals lesen, ~8 s) läuft über `BackgroundTask` im Thread; im
   Thread keine tkinter-Aufrufe, Ergebnisse per Queue + `after()`. Letzte Eingaben in
   `gui_settings.json` (ignoriert). Anzeige von Dateien nur als Dateiname (+ Ordnername), nie voller Pfad.
@@ -26,13 +30,15 @@ Eine tkinter-GUI ist in Arbeit (Plan: Phasen 1a/1b Kern, 2a–2d GUI).
   der Zwischenablage (Routensystem → Zeile danach; Tankstopp daneben → geplantes Ziel erneut;
   letztes System → Statusmeldung). Beim Start des Fensters wird nie kopiert. Ersetzt für Exo
   das EDMC-Plugin SpanshRouter.
-- `*.bat`: Doppelklick-Starter mit festen Argumenten und `pause`; reichen `%*` durch
+- `gui.bat` ist der einzige Doppelklick-Starter (startet `pythonw gui.py`, ohne Konsole).
+  Die früheren `route*.bat`, `onhand.bat`, `stats.bat` sind entfernt (Nutzerwunsch).
 - `tests/test_core.py`: `unittest`-Tests für den Kern
 
 ## Regeln
 
 - Antworte auf Deutsch.
-- Jedes Skript muss weiterhin per `.bat`-Datei per Doppelklick startbar sein.
+- Gestartet wird per Doppelklick auf `gui.bat`; neue Nutzerfunktionen gehören in die Oberfläche.
+  Die Skripte bleiben als Terminal-Werkzeuge (`python optimizer.py …`), ohne eigene `.bat`.
 - Neue Logik gehört nach `exobio_core.py`: kein `print`, kein `sys.exit`. Fehler als
   `ExobioError` (Oberfläche zeigt `FEHLER: <Text>`), Meldungen über den Callback `log(msg, err=False)`.
   Skripte und GUI kümmern sich nur um Ein-/Ausgabe.

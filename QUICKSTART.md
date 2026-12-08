@@ -1,70 +1,41 @@
 # Quickstart — Exobiologie-Route in 3 Schritten
 
-Voraussetzungen (bereits eingerichtet): Python, EDMC mit SpanshRouter-Plugin.
-Bei Fehlern → Fehlertabelle in der README.md.
+Voraussetzung: Python. Bei Fehlern → Fehlertabelle in der README.md.
 
-## 1. Spansh-Export holen (oder überspringen)
+## 1. Oberfläche starten
 
-**Neu: ohne Export.** In der Oberfläche Quelle „Spansh-Suche online“ wählen (Standard) und
-„Route berechnen“, oder `route_spansh.bat` doppelklicken: Die Bodies kommen direkt von Spansh,
-rund um deine aktuelle Position, mit den eingebauten Filtern. Dann weiter mit Schritt 3.
+Elite starten, dann Doppelklick auf **`gui.bat`**. Das Fenster bleibt die ganze Session offen
+(„Immer im Vordergrund“ unten rechts hält es über Elite im rahmenlosen Fenstermodus).
 
-Mit Export:
+## 2. Route berechnen
 
-- https://spansh.co.uk → Body-Suche → Kriterien setzen, Referenz = aktuelle Position
-- **Spalten X, Y, Z mit exportieren** (vor dem Download prüfen)
-- Einfach herunterladen — die Datei kann im Downloads-Ordner bleiben
+Reiter „Route“ → Quelle **„Spansh-Suche online“** (Standard) → **„Route berechnen“**.
+Die Bodies kommen direkt von Spansh, rund um deine aktuelle Position, mit den eingebauten
+Filtern. Ist die Route zu lang: „max. Bodies“ kleiner stellen (z. B. 500 oder 1000).
 
-## 2. Route erstellen: Doppelklick auf `gui.bat` (oder `route.bat`)
+Alternativ Quelle „Spansh-Export (CSV)“: auf https://spansh.co.uk eine Body-Suche mit den
+Spalten X, Y, Z exportieren; die Datei kann im Downloads-Ordner bleiben.
 
-**Oberfläche:** `gui.bat` → Reiter „Route“ → „Route berechnen“. Die Route steht danach als
-Tabelle im Fenster und in `route.csv`. „Nächstes System kopieren“ → in der Galaxy Map Strg+V.
-Die Reiter „Proben an Bord“ und „Statistik“ ersetzen `onhand.bat` und `stats.bat`.
-Mit dem Haken „Live“ (unten rechts) folgt das Fenster deinen Sprüngen und Scans von selbst.
-
-**Ohne Oberfläche:** Doppelklick auf `route.bat`.
-
-Das Skript findet den neuesten Spansh-Export automatisch (Downloads + Projektordner),
-liest deine aktuelle Position aus den Elite-Journal-Dateien und schreibt `route.csv`.
-
-Kurzcheck der Ausgabe: richtige Export-Datei? richtiges System? „Koordinaten in CSV: ja"?
-
-Varianten (gleicher Ablauf, eigene Ausgabedatei):
-- `route_alle.bat` → auch Systeme mit nur 1 Kandidaten → `route_alle.csv`
-- `route_korridor.bat` → nur Ziele auf dem Weg Richtung Sagittarius A* → `route_korridor.csv`
-  (im Terminal z. B. `route_korridor.bat --ziel Colonia --korridor 300`)
-
-Optional per Terminal statt Doppelklick:
-```powershell
-python optimizer.py                  # Vollautomatik
-python optimizer.py --min-bodies 3   # nur dichtere Systeme
-python optimizer.py --ohne-besuchte 30   # Systeme der letzten 30 Tage auslassen
-python optimizer.py export.csv --start "System XY"   # alles manuell wie frueher
-```
+Fehler stehen rot oben im Reiter Route, alle Meldungen im Reiter „Meldungen“.
 
 ## 3. Fliegen
 
-**Mit der Oberfläche (empfohlen, SpanshRouter nicht nötig):** Fenster offen lassen, Haken
-„Live“ und „Nach Sprung automatisch kopieren“ an (Standard). Einmal „Nächstes System kopieren“,
-dann Galaxy Map → **Strg+V** → plotten → springen. Nach jedem Sprung auf ein Routensystem liegt
-das nächste Ziel automatisch in der Zwischenablage, auch nach einem Tankstopp daneben.
+Haken „Live“ und „Nach Sprung automatisch kopieren“ an (Standard). Einmal „Nächstes System
+kopieren“, dann Galaxy Map → **Strg+V** → plotten → springen. Nach jedem Sprung auf ein
+Routensystem liegt das nächste Ziel automatisch in der Zwischenablage, auch nach einem
+Tankstopp daneben. Aufhören geht jederzeit, der Fortschritt bleibt gespeichert.
 
-**Alternative mit SpanshRouter (EDMC-Plugin)**, nicht gleichzeitig mit der Oberfläche:
+Die Reiter „Proben an Bord“ und „Statistik“ zeigen, was du dabei hast und wie es läuft.
 
-- EDMC starten (bleibt die ganze Session offen)
-- SpanshRouter → Import → **`route.csv`** (nicht den Spansh-Export!)
-- Kurzcheck: Wegpunktanzahl = gefilterte Systeme + 1
-- Falls du noch im Startsystem stehst: einmal Relog (Hauptmenü und zurück)
-- Galaxy Map → Suchfeld → **Strg+V** → Route plotten → springen;
-  jeder erreichte Wegpunkt legt den nächsten automatisch ins Clipboard
-- Clipboard leer? → Button „Next waypoint". Aufhören geht jederzeit,
-  der Fortschritt wird gespeichert.
+## Ohne Oberfläche (Terminal)
 
-## Extra: Was habe ich dabei?
+```powershell
+python optimizer.py --spansh             # Route online, ohne Export
+python optimizer.py                      # neuester Export + Position aus dem Journal
+python optimizer.py --ohne-besuchte 30   # Systeme der letzten 30 Tage auslassen
+python onhand.py                         # Proben dabei
+python stats.py --days 30                # Statistik
+```
 
-- Doppelklick auf **`onhand.py`** (oder `onhand.bat`) → Proben nach Art und Uhrzeit
-- Fenster bleibt offen bis Enter
-
-## Extra: Wie lief es?
-
-- Doppelklick auf **`stats.bat`** → Proben/h, Sprünge, Verkäufe der letzten 7 Tage
+Die `route.csv` lässt sich weiterhin in das EDMC-Plugin SpanshRouter laden (nicht gleichzeitig
+mit der Oberfläche nutzen, sonst kopieren beide).

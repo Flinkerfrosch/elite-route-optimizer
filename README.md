@@ -26,8 +26,8 @@ Wegpunktliste (`route.csv`, auch für das EDMC-Plugin SpanshRouter).
 
 ## Schritt 1: Spansh-Suche und Export
 
-**Ohne Export (empfohlen):** Die Oberfläche (Quelle „Spansh-Suche online“), `route_spansh.bat`
-oder `python optimizer.py --spansh` fragen die Spansh-Body-Suche direkt ab. Referenz ist immer
+**Ohne Export (empfohlen):** Die Oberfläche (Quelle „Spansh-Suche online“) bzw.
+`python optimizer.py --spansh` fragen die Spansh-Body-Suche direkt ab. Referenz ist immer
 deine Position aus dem Journal (als Koordinaten, klappt also auch in Systemen, die Spansh nicht
 kennt); X/Y/Z-Spalten auswählen entfällt. Eingebaute Filter: High metal content world, dünne
 Atmosphäre (11 Arten), Gravitation ≤ 0,27 g. Andere Filter: Suche auf spansh.co.uk speichern
@@ -68,7 +68,11 @@ wird das aktuelle System in der Route markiert (✓ besucht, ● hier, ► näch
 ändert nichts. Proben an Bord und die angefangene Probe aktualisieren sich bei jedem Scan und
 Verkauf von selbst; die Statistik bleibt beim Knopf „Aktualisieren“.
 
-Ohne Oberfläche: **Doppelklick auf `route.bat`** (bzw. `python optimizer.py` ohne Argumente).
+Fehler erscheinen rot oben im Reiter „Route“; alle Meldungen der letzten Berechnung
+(Spansh-Fortschritt, Hinweise, Fehler) stehen im Reiter „Meldungen“. „Immer im Vordergrund“
+(unten rechts, Standard an) hält das Fenster über Elite im rahmenlosen Fenstermodus.
+
+Ohne Oberfläche (Terminal): `python optimizer.py` ohne Argumente.
 Dann wird der neueste Spansh-Export gesucht (Downloads + Projektordner) und die aktuelle
 Position aus den Elite-Journals gelesen. Manuell geht weiterhin:
 
@@ -105,9 +109,8 @@ geplanten GUI). `route.csv` selbst bleibt im gewohnten Format.
 
 ### Varianten
 
-- `route_alle.bat` — auch Systeme mit nur 1 Kandidaten (`--min-bodies 1`), schreibt `route_alle.csv`
-- `route_korridor.bat` — Korridor-Modus Richtung Sagittarius A*, schreibt `route_korridor.csv`
-- `route_spansh.bat` — ohne Export, Bodies online bei Spansh suchen (`--spansh`), schreibt `route.csv`
+- `--min-bodies 1` — auch Systeme mit nur 1 Kandidaten
+- `--spansh` — ohne Export, Bodies online bei Spansh suchen (siehe Schritt 1)
 
 **Korridor-Modus:** Statt einer Rundroute werden nur Ziele entlang der Linie
 Start → Ziel genommen und in Flugrichtung sortiert (danach 2-opt).
@@ -183,40 +186,34 @@ fliegen willst. Nicht beides gleichzeitig nutzen, sonst kopieren beide.
 | `exobio_core.py` | Gemeinsame Logik aller Skripte (und der geplanten GUI); muss neben den Skripten liegen |
 | `tests/` | Automatische Tests mit erfundenen Daten: `python -m unittest discover tests` |
 | `pyrightconfig.json` | Prüft den Code gegen Python 3.13 (die Version, die EDMC mitbringt) |
-| `route.bat` | Doppelklick: Vollautomatik → `route.csv` |
-| `route_alle.bat` | Wie `route.bat`, auch Systeme mit 1 Kandidaten → `route_alle.csv` |
-| `route_korridor.bat` | Korridor-Modus Richtung Sagittarius A* → `route_korridor.csv` |
-| `route_spansh.bat` | Doppelklick: ohne Export, Bodies online bei Spansh suchen → `route.csv` |
 | `QUICKSTART.md` | Kurzanleitung |
 | `body1.csv` (o. ä.) | Roher Spansh-Export — Input, niemals ins Plugin laden |
 | `route.csv` | Berechnete Route — DAS ist die Plugin-Importdatei |
-| `route_alle.csv`, `route_korridor.csv`, `route_HHMMSS.csv` | Routen aus den Varianten bzw. Ausweichdatei |
+| `route_HHMMSS.csv` | Ausweichdatei, wenn `route.csv` gesperrt ist |
 | `route.txt` | Namensliste für manuelles Kopieren (optional) |
 | `route_coords.json` (bzw. `<Routendatei>_coords.json`) | Koordinaten der Route für die Kartenansicht; nicht ins Plugin laden |
 | `edsm_cache.json` | Cache für EDSM-Abfragen; kann gelöscht werden, wird neu aufgebaut |
-| `onhand.py` / `onhand.bat` | Zeigt, welche Exobiologie-Proben du gerade dabei hast (siehe unten) |
-| `stats.py` / `stats.bat` | Session-Statistik: Proben/h, Sprünge, Verkäufe mit Basis/Bonus (siehe unten) |
+| `onhand.py` | Proben dabei im Terminal (in der Oberfläche: Reiter „Proben an Bord“) |
+| `stats.py` | Session-Statistik im Terminal (in der Oberfläche: Reiter „Statistik“) |
+
+Ohne Oberfläche laufen die Skripte nur noch im Terminal (`python …`); die früheren
+Doppelklick-Starter `route*.bat`, `onhand.bat`, `stats.bat` gibt es nicht mehr.
 
 ## Proben-Übersicht: `onhand.py`
 
-**Doppelklick auf `onhand.py` oder `onhand.bat`** — beides geht. Das Fenster bleibt
-offen, bis du Enter drückst (auch bei Fehlern, damit die Meldung lesbar bleibt).
-Im Terminal ohne Warten: `python onhand.py --no-pause`.
+In der Oberfläche: Reiter „Proben an Bord“. Im Terminal: `python onhand.py --no-pause`
+(Doppelklick auf `onhand.py` geht auch; das Fenster bleibt offen, bis du Enter drückst).
 
 Zeigt die fertig analysierten, noch nicht verkauften Proben: Anzahl pro Art/Variante,
 Liste mit Uhrzeit (Ortszeit) und Körper, plus eine angefangene Probe (1/3, 2/3).
 Liest alle Journals: Analyse = dazu, Verkauf bei Vista Genomics = weg, Tod = alles weg.
 
-Hinweis: Andere `.py`-Dateien (z. B. `stats.py`) schließen sich bei Doppelklick sofort
-wieder — die im Terminal starten oder per `.bat`.
-
 ## Session-Statistik: `stats.py`
 
-**Doppelklick auf `stats.bat`** oder im Terminal `python stats.py`. Wertet die Journals
+In der Oberfläche: Reiter „Statistik“. Im Terminal: `python stats.py`. Wertet die Journals
 der letzten 7 Tage aus, pro Session: aktive Zeit (Lücken > 10 min zählen als AFK),
 Sprünge, Distanz, abgeschlossene Proben pro Art, Proben/h, Verkäufe mit Basis/Bonus;
-am Ende eine Summe mit Credits/h. Anderer Zeitraum: `--days 30`
-(auch `stats.bat --days 30`).
+am Ende eine Summe mit Credits/h. Anderer Zeitraum: `--days 30`.
 
 ## Grenzen des Tools
 
