@@ -226,7 +226,8 @@ fehlt sie (ältere Route), sagt die Karte das, und „Route berechnen“ legt si
 ## Ziel-Route mit dem Galaxy Plotter (Reiter „Einstellungen“ → „Ziel-Route“)
 
 Der Spansh Galaxy Plotter ohne Website: oben auf „Ziel-Route (Galaxy Plotter)“ umschalten,
-Ziel eintragen (Systemname oder ein bekanntes Ziel aus der Liste), „Route berechnen“.
+Ziel eintragen (Systemname, ein bekanntes Ziel aus der Liste oder Koordinaten `X / Y / Z`),
+„Route berechnen“.
 Start ist die aktuelle Position aus dem Journal oder ein eingetragenes System.
 
 Das Schiff muss nicht eingegeben werden: Elite schreibt beim Einsteigen und Ausrüsten ein
@@ -242,8 +243,11 @@ das dauert Sekunden bis Minuten; der Fortschritt steht im Reiter „Meldungen“
 
 Kennt Spansh das Startsystem nicht (z. B. gerade erst entdeckt), plottet das Tool ab dem
 nächstgelegenen System, das Spansh kennt (ohne Filter, über die Koordinaten aus dem Journal), und
-setzt dein System als Zeile 0 davor (Hinweis „nicht bei Spansh“). Ein unbekanntes Ziel ist
-dagegen ein Fehler (meist ein Tippfehler).
+setzt dein System als Zeile 0 davor (Hinweis „nicht bei Spansh“). Beim Ziel genauso: Die Route
+endet beim nächsten bekannten System, das echte Ziel steht als letzte Zeile dahinter. Dafür
+braucht das Tool die Koordinaten des Ziels: als Eingabe `X / Y / Z` (für exotische Ziele), aus
+deinen Journals (falls du schon dort warst) oder aus der Liste der bekannten Ziele. Ohne
+Koordinaten bleibt es bei der Meldung „Zielsystem ist Spansh nicht bekannt“ (meist ein Tippfehler).
 
 Die Route landet in `route_plotter.csv` (eigene Datei, die Exo-`route.csv` bleibt erhalten) und
 erscheint im Reiter Route; die Spalte „Hinweis“ zeigt Neutronenstern, FSD-Injektion und

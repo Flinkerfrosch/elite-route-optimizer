@@ -437,6 +437,9 @@ class RoutePanel(ttk.Frame):
         self.c_plot_target = ttk.Combobox(f, textvariable=self.v_plot_target, width=32,
                                           values=[t.title() for t in core.KNOWN_TARGETS])
         self.c_plot_target.pack(side="left", padx=(4, 0))
+        line(ttk.Label(form, text="oder Koordinaten X / Y / Z; kennt Spansh das Ziel nicht, "
+                                  "endet die Route beim naechsten bekannten System.",
+                       style="Hint.TLabel", wraplength=440, justify="left"))
         head("Schiff (aus dem Journal)")
         f = line(ttk.Frame(form))
         ttk.Button(f, text="Neu lesen", command=self.refresh_ship).pack(side="left")
@@ -739,7 +742,8 @@ class RoutePanel(ttk.Frame):
     def collect_plot_params(self):
         dest = self.v_plot_target.get().strip()
         if not dest:
-            raise core.ExobioError("Galaxy Plotter: bitte ein Zielsystem eingeben.")
+            raise core.ExobioError("Galaxy Plotter: bitte ein Ziel eingeben (System oder "
+                                   "Koordinaten X / Y / Z).")
         start = None
         if self.v_start_mode.get() == "name":
             start = self.v_start_name.get().strip()
@@ -775,8 +779,10 @@ class RoutePanel(ttk.Frame):
         log(f"Schiff aus dem Journal: {ship['ship']}, Sprungweite "
             f"{core.max_jump_range(ship):.1f} ly")
         # kennt Spansh Start/Ziel nicht (neu entdeckt): ab/bis zum naechsten bekannten System
-        route = core.plot_galaxy_route(start, p["destination"], ship, p["options"], log=log,
-                                       source_coords=pos)
+        dest_coords = core.parse_coords(p["destination"])
+        route = core.plot_galaxy_route(start, None if dest_coords else p["destination"], ship,
+                                       p["options"], log=log, source_coords=pos,
+                                       dest_coords=dest_coords)
         out = core.save_route(str(APP_DIR / core.PLOTTER_FILE), route, log)
         log(f"Route geschrieben nach: {os.path.basename(out)}")
         try:

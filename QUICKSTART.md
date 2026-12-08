@@ -34,9 +34,11 @@ Die Reiter „Proben an Bord“ und „Statistik“ zeigen, was du dabei hast un
 
 ## Ziel-Route (Galaxy Plotter)
 
-Reiter „Einstellungen“ → oben **„Ziel-Route (Galaxy Plotter)“** → Ziel eintragen →
+Reiter „Einstellungen“ → oben **„Ziel-Route (Galaxy Plotter)“** → Ziel eintragen (Name oder
+Koordinaten `X / Y / Z`) →
 **„Route berechnen“**. Das Schiff kommt aus dem Journal (Sprungweite steht daneben), Start ist
-deine Position; kennt Spansh dein System noch nicht, beginnt die Route beim nächsten bekannten.
+deine Position; kennt Spansh Start oder Ziel nicht, beginnt bzw. endet die Route beim nächsten
+bekannten System.
 Geflogen wird wie oben; die Spalte „Hinweis“ zeigt Tankstopps und Neutronensterne.
 
 ## Punkt auf einem Planeten anfliegen

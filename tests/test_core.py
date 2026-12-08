@@ -939,11 +939,14 @@ class GalaxyFallbackTest(unittest.TestCase):
         self.assertTrue(any("HINWEIS" in m and "Testsystem Start" in m and "3.0 ly" in m
                             for m in log.err), log.err)
 
-    def test_ziel_unbekannt_bleibt_fehler(self):
+    def test_ziel_ohne_koordinaten_bleibt_fehler(self):
         fake = FakeUnknownPlotter({"Testsystem Tippfehler"}, [])
+        seen = []
         with self.assertRaises(core.SpanshUnknownSystem) as cm:
             core.plot_galaxy_route("Testsystem Start", "Testsystem Tippfehler", self.ship,
-                                   log=Log(), call=fake, source_coords=(0, 0, 0), pause=0)
+                                   log=Log(), call=fake, source_coords=(0, 0, 0),
+                                   locate=lambda n: seen.append(n), pause=0)
+        self.assertEqual(seen, ["Testsystem Tippfehler"])
         self.assertIn("Zielsystem", str(cm.exception))
         self.assertFalse(any(c[1].startswith("/nearest") for c in fake.calls))
 
@@ -953,6 +956,73 @@ class GalaxyFallbackTest(unittest.TestCase):
             core.plot_galaxy_route("Testsystem Neu", "Testsystem Ziel", self.ship,
                                    log=Log(), call=fake, pause=0)
         self.assertIn("Startsystem", str(cm.exception))
+
+    def test_ziel_unbekannt_aus_journal(self):
+        fake = FakeUnknownPlotter({"Testsystem Fern"}, [("Testsystem Ziel", 60, 0, 90, 5.0)])
+        log = Log()
+        route = core.plot_galaxy_route("Testsystem Start", "Testsystem Fern", self.ship,
+                                       log=log, call=fake,
+                                       locate=lambda n: {"x": 60, "y": 0, "z": 95}, pause=0)
+        self.assertEqual([n["name"] for n in route][-2:], ["Testsystem Ziel", "Testsystem Fern"])
+        self.assertEqual(route[-1]["body_names"], [core.NOT_IN_SPANSH])
+        self.assertEqual(route[-1]["z"], 95.0)
+        self.assertTrue(any("endet" in m and "Testsystem Ziel" in m for m in log.err), log.err)
+
+    def test_start_und_ziel_unbekannt(self):
+        fake = FakeUnknownPlotter({"Testsystem Neu", "Testsystem Fern"},
+                                  [("Testsystem Start", 0, 0, 0, 3.0),
+                                   ("Testsystem Ziel", 60, 0, 90, 5.0)])
+        route = core.plot_galaxy_route("Testsystem Neu", "Testsystem Fern", self.ship,
+                                       log=Log(), call=fake, source_coords=(-3, 0, 0),
+                                       locate=lambda n: (60, 0, 95), pause=0)
+        names = [n["name"] for n in route]
+        self.assertEqual((names[0], names[1], names[-2], names[-1]),
+                         ("Testsystem Neu", "Testsystem Start", "Testsystem Ziel",
+                          "Testsystem Fern"))
+
+    def test_ziel_als_koordinaten(self):
+        fake = FakeUnknownPlotter(set(), [("Testsystem Ziel", 60, 0, 90, 12.0)])
+        route = core.plot_galaxy_route("Testsystem Start", None, self.ship, log=Log(),
+                                       call=fake, dest_coords=(60, 0, 102), pause=0)
+        self.assertTrue(fake.calls[0][1].startswith("/nearest"))  # erst suchen, dann plotten
+        self.assertEqual(fake.calls[1][2]["destination"], "Testsystem Ziel")
+        self.assertEqual(route[-1]["name"], "60 / 0 / 102")
+        self.assertEqual(route[-1]["body_names"], [core.NOT_IN_SPANSH])
+        # Koordinaten treffen ein bekanntes System: keine extra Zeile
+        fake = FakeUnknownPlotter(set(), [("Testsystem Ziel", 60, 0, 90, 0.2)])
+        route = core.plot_galaxy_route("Testsystem Start", None, self.ship, log=Log(),
+                                       call=fake, dest_coords=(60, 0, 90.2), pause=0)
+        self.assertEqual(route[-1]["name"], "Testsystem Ziel")
+        with self.assertRaises(core.ExobioError):
+            core.plot_galaxy_route("Testsystem Start", None, self.ship, log=Log(), call=fake,
+                                   pause=0)
+
+    def test_parse_coords(self):
+        self.assertEqual(core.parse_coords("67.5 / -119.47 / 24.84"), (67.5, -119.47, 24.84))
+        self.assertEqual(core.parse_coords("1 2 3"), (1.0, 2.0, 3.0))
+        self.assertEqual(core.parse_coords("1;2;3"), (1.0, 2.0, 3.0))
+        self.assertEqual(core.parse_coords("1,5 / 2 / -3,25"), (1.5, 2.0, -3.25))
+        self.assertEqual(core.parse_coords("1,2,3"), (1.0, 2.0, 3.0))
+        for bad in ("Colonia", "Col 285 Sector AB-C d1", "1 2", "", None, "a / b / c"):
+            self.assertIsNone(core.parse_coords(bad), bad)
+        self.assertEqual(core.fmt_coords((60, 0.5, -102.126)), "60 / 0.5 / -102.13")
+
+    def test_system_coords_from_journal(self):
+        with tempfile.TemporaryDirectory() as d:
+            write_journal(d, "Journal.2026-12-01T100000.01.log", [
+                ev("2026-12-01T10:00:00Z", "FSDJump", StarSystem="Testsystem Fern",
+                   StarPos=[1, 2, 3]),
+                ev("2026-12-01T10:05:00Z", "FSDJump", StarSystem="Testsystem Nah",
+                   StarPos=[4, 5, 6])])
+            write_journal(d, "Journal.2026-12-02T100000.01.log", [
+                ev("2026-12-02T10:00:00Z", "Location", StarSystem="Testsystem Nah",
+                   StarPos=[7, 8, 9])])
+            self.assertEqual(core.system_coords_from_journal("testsystem fern", d),
+                             (1.0, 2.0, 3.0))
+            self.assertEqual(core.system_coords_from_journal("Testsystem Nah", d),
+                             (7.0, 8.0, 9.0))  # neuestes zuerst
+            self.assertIsNone(core.system_coords_from_journal("Testsystem Nie", d))
+            self.assertEqual(core.locate_target(" SOL", d), (0.0, 0.0, 0.0))
 
     def test_naechstes_ist_dasselbe_system(self):
         fake = FakeUnknownPlotter({"Testsystem Neu"}, [("Testsystem Neu", 0, 0, 0, 0.0)])

@@ -118,11 +118,13 @@ liefert eine gespeicherte Suche. `count` ist bei 10.000 gekappt. Treffer haben i
   (Neutronenstern, FSD-Injektion, tanken), `bodies` = 0. Standard `GALAXY_OPTIONS` = Einstellungen
   des Nutzers auf der Website (Supercharge, jede Scoop-Gelegenheit, Algorithmus `optimistic`;
   Liste `GALAXY_ALGORITHMS`).
-- Ausweichen nur beim Start (ein unbekanntes Ziel ist immer ein Tippfehler):
-  `plot_galaxy_route(..., source_coords)` fängt `SpanshUnknownSystem` mit `which == "source"`
-  (aus `_spansh_error`), sucht mit den Journal-Koordinaten per `GET /api/nearest?x=&y=&z=`
-  (`spansh_nearest_system`, ohne Filter) das nächste bekannte System, plottet ab dort und setzt
-  das echte System als Zeile 0 davor (`NOT_IN_SPANSH`).
+- Ausweichen: `plot_galaxy_route(..., source_coords, dest_coords, locate)` fängt
+  `SpanshUnknownSystem` (`which` = source/destination, aus `_spansh_error`), sucht per
+  `GET /api/nearest?x=&y=&z=` (`spansh_nearest_system`, ohne Filter) das nächste bekannte System,
+  plottet neu und setzt das echte System als erste/letzte Zeile (`NOT_IN_SPANSH`). Koordinaten:
+  Start aus dem Journal; Ziel aus der Eingabe (`parse_coords`, dann `destination=None`, ohne
+  ersten Plot-Versuch) oder `locate_target` (`KNOWN_TARGETS`, `system_coords_from_journal`).
+  Ohne Koordinaten bleibt der Spansh-Fehler stehen.
 - `spansh_system_coords(name)`: `GET /api/search/systems?q=` (unscharfe Suche, exakter Name
   wird herausgesucht) → Koordinaten oder None.
 - GUI: `RoutePanel.v_kind` „exo“/„plotter“ blendet `_exo_rows`/`_plot_rows` um; Ergebnis nach

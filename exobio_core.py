@@ -904,33 +904,124 @@ def spansh_system_coords(name, call=spansh_call):
     return None
 
 
-def plot_galaxy_route(source, destination, ship, options=None, log=default_log,
-                      call=spansh_call, source_coords=None, **wait):
-    """spansh_galaxy_route mit Ausweichen beim Start: Kennt Spansh das Startsystem nicht
-    (gerade erst entdeckt), wird ab dem naechstgelegenen bekannten System geplottet
-    (Koordinaten aus dem Journal, Spansh /nearest ohne Filter) und das echte Startsystem
-    als Zeile davor gesetzt (Hinweis NOT_IN_SPANSH). Ein unbekanntes Ziel bleibt ein Fehler.
-
-    source_coords: Koordinaten des Starts (aus dem Journal); ohne kein Ausweichen
-    wait:          pause / timeout_s / clock fuer spansh_galaxy_route"""
+def parse_coords(text):
+    """Galaxie-Koordinaten aus einer Eingabe wie '67.5 / -119.5 / 24.8', '1 2 3', '1;2;3'
+    oder '1,5 / 2 / 3' (Komma als Dezimalzeichen). Rueckgabe (x, y, z) oder None."""
+    parts = [t for t in re.split(r"[\s/;]+", (text or "").strip()) if t]
+    if len(parts) == 1:
+        parts = parts[0].split(",")
+    if len(parts) != 3:
+        return None
     try:
-        return spansh_galaxy_route(source, destination, ship, options, log=log, call=call,
-                                   **wait)
-    except SpanshUnknownSystem as e:
-        if e.which != "source" or not source_coords:
-            raise
-    near = spansh_nearest_system(source_coords, call=call)
-    if near["name"].strip().lower() == source.strip().lower():
-        raise ExobioError(f"Spansh kennt {source} in der Umgebungssuche, plottet aber nicht "
-                          f"dorthin. Ein System weiterspringen und erneut berechnen.")
-    log(f"HINWEIS: Startsystem {source} ist Spansh nicht bekannt. Die Route beginnt beim "
-        f"naechsten bekannten System {near['name']} ({near['distance']:.1f} ly entfernt).",
-        err=True)
-    route = spansh_galaxy_route(near["name"], destination, ship, options, log=log, call=call,
-                                **wait)
-    x, y, z = _xyz(source_coords)
-    route.insert(0, {"name": source, "bodies": 0, "x": x, "y": y, "z": z,
-                     "body_names": [NOT_IN_SPANSH]})
+        return tuple(float(t.replace(",", ".")) for t in parts)
+    except ValueError:
+        return None
+
+
+def fmt_coords(coords):
+    """(x, y, z) als Text wie im Zielfeld: '67.5 / -119.47 / 24.84'."""
+    return " / ".join(f"{v:.2f}".rstrip("0").rstrip(".") for v in _xyz(coords))
+
+
+def system_coords_from_journal(name, base=None):
+    """Koordinaten (StarPos) eines Systems, in dem man schon war, aus den Journals
+    (neuestes zuerst). None = dort nie gewesen."""
+    base = Path(base) if base else journal_dir()
+    want = name.strip().lower()
+    for path in reversed(journal_files(base)):
+        try:
+            text = path.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            continue
+        if want not in text.lower():  # schnell: Datei ohne den Namen ueberspringen
+            continue
+        for line in reversed(text.splitlines()):
+            if want not in line.lower():
+                continue
+            try:
+                ev = json.loads(line)
+            except ValueError:
+                continue
+            if (ev.get("event") in ("FSDJump", "Location", "CarrierJump")
+                    and str(ev.get("StarSystem", "")).strip().lower() == want):
+                try:
+                    return _xyz(ev["StarPos"])
+                except (KeyError, TypeError, ValueError):
+                    pass
+    return None
+
+
+def locate_target(name, base=None):
+    """Koordinaten eines Ziels, das Spansh nicht kennt: bekannte Ziele, sonst Journal."""
+    key = name.strip().lower()
+    if key in KNOWN_TARGETS:
+        return KNOWN_TARGETS[key]
+    return system_coords_from_journal(name, base)
+
+
+def plot_galaxy_route(source, destination, ship, options=None, log=default_log,
+                      call=spansh_call, source_coords=None, dest_coords=None, locate=None,
+                      **wait):
+    """spansh_galaxy_route mit Ausweichen: Kennt Spansh Start oder Ziel nicht (gerade erst
+    entdeckt, exotisch), wird ab/bis zum naechstgelegenen bekannten System geplottet (Spansh
+    /nearest, ohne Filter) und das echte System als Zeile davor/dahinter gesetzt
+    (Hinweis NOT_IN_SPANSH).
+
+    source_coords: Koordinaten des Starts (aus dem Journal)
+    destination:   Zielname; None, wenn das Ziel nur als dest_coords angegeben ist
+    dest_coords:   Koordinaten des Ziels (Eingabe 'X / Y / Z')
+    locate:        name -> (x, y, z) oder None fuer ein unbekanntes Ziel; Standard
+                   locate_target (bekannte Ziele, eigene Journals)
+    wait:          pause / timeout_s / clock fuer spansh_galaxy_route"""
+    find = locate or locate_target
+    coords = {"source": source_coords, "destination": dest_coords}
+    names = {"source": source, "destination": destination}
+    real: dict[str, dict | None] = {"source": None, "destination": None}
+
+    def detour(which, name):
+        """Ausweichen auf das naechste bekannte System; False = keine Koordinaten."""
+        xyz = coords[which] or (find(name) if which == "destination" and name else None)
+        if not xyz:
+            return False
+        near = spansh_nearest_system(xyz, call=call)
+        if name and near["name"].strip().lower() == name.strip().lower():
+            raise ExobioError(f"Spansh kennt {name} in der Umgebungssuche, plottet aber nicht "
+                              f"dorthin. Spaeter erneut versuchen.")
+        names[which] = near["name"]
+        if name is None and near["distance"] < 1:  # Koordinaten treffen ein bekanntes System
+            return True
+        x, y, z = _xyz(xyz)
+        real[which] = {"name": name or fmt_coords(xyz), "bodies": 0, "x": x, "y": y, "z": z,
+                       "body_names": [NOT_IN_SPANSH]}
+        what, way = (("Startsystem", "beginnt") if which == "source"
+                     else ("Zielsystem", "endet"))
+        why = (f"{what} {name} ist Spansh nicht bekannt." if name
+               else f"Ziel sind Koordinaten ({fmt_coords(xyz)}).")
+        log(f"HINWEIS: {why} Die Route {way} beim naechsten bekannten System {near['name']} "
+            f"({near['distance']:.1f} ly entfernt).", err=True)
+        return True
+
+    tried = set()  # Enden, fuer die schon ausgewichen wurde
+    if destination is None:
+        if not dest_coords:
+            raise ExobioError("Galaxy Plotter: kein Ziel angegeben.")
+        detour("destination", None)
+        tried.add("destination")
+    while True:
+        try:
+            route = spansh_galaxy_route(names["source"], names["destination"], ship, options,
+                                        log=log, call=call, **wait)
+            break
+        except SpanshUnknownSystem as e:
+            if e.which in tried:
+                raise  # schon ausgewichen und trotzdem unbekannt
+            tried.add(e.which)
+            if not detour(e.which, names[e.which]):
+                raise  # keine Koordinaten (Tippfehler?): Meldung von Spansh passt
+    if real["source"]:
+        route.insert(0, real["source"])
+    if real["destination"]:
+        route.append(real["destination"])
     return route
 
 
