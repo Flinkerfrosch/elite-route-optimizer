@@ -237,9 +237,15 @@ entsteht die Sprungweite; sie steht unter „Schiff (aus dem Journal)“ und sol
 Sprungweite im Spiel passen. „Neu lesen“ nach einem Schiffswechsel (im Live-Modus geschieht das
 von selbst). Schiffsname und Kennung werden nicht an Spansh geschickt.
 
-Optionen wie auf der Website: Neutronensterne nutzen (Standard an), an jedem Scoop-Stern tanken
-(Standard an), FSD-Injektionen, Sekundärsterne meiden. Spansh rechnet im Hintergrund, das dauert
-Sekunden bis Minuten; der Fortschritt steht im Reiter „Meldungen“.
+Optionen wie auf der Website, Standard wie dort üblich: Neutronensterne nutzen (Supercharge) und
+an jedem Scoop-Stern tanken an, FSD-Injektionen (immer / nur wenn nötig) und Sekundärsterne
+meiden aus, Algorithmus „Optimistic“; Fracht und Reservetank 0. Spansh rechnet im Hintergrund,
+das dauert Sekunden bis Minuten; der Fortschritt steht im Reiter „Meldungen“.
+
+Kennt Spansh das Startsystem nicht (z. B. gerade erst entdeckt), plottet das Tool ab dem
+nächstgelegenen System, das Spansh kennt (ohne Filter, über die Koordinaten aus dem Journal), und
+setzt dein System als Zeile 0 davor (Hinweis „nicht bei Spansh“). Beim Ziel genauso, wenn dessen
+Koordinaten bekannt sind (bekannte Ziele oder EDSM); bei einem Tippfehler bleibt es beim Fehler.
 
 Die Route landet in `route_plotter.csv` (eigene Datei, die Exo-`route.csv` bleibt erhalten) und
 erscheint im Reiter Route; die Spalte „Hinweis“ zeigt Neutronenstern, FSD-Injektion und

@@ -114,7 +114,14 @@ liefert eine gespeicherte Suche. `count` ist bei 10.000 gekappt. Treffer haben i
   clock)`: **Formular**-POST `/api/generic/route` (`spansh_call(..., form=...)`) → `{"job"}`, dann
   `GET /api/results/<job>` bis `status` `ok`/`error`. Unbekanntes System → HTTP 400 mit Text,
   übersetzt über `SPANSH_ERRORS`. Knoten wie bei `plan_route`, `body_names` = Hinweise
-  (Neutronenstern, FSD-Injektion, tanken), `bodies` = 0.
+  (Neutronenstern, FSD-Injektion, tanken), `bodies` = 0. Standard `GALAXY_OPTIONS` = Einstellungen
+  des Nutzers auf der Website (Supercharge, jede Scoop-Gelegenheit, Algorithmus `optimistic`;
+  Liste `GALAXY_ALGORITHMS`).
+- Ausweichen: `plot_galaxy_route(..., source_coords, locate)` fängt `SpanshUnknownSystem`
+  (`which` = source/destination, aus `_spansh_error`), sucht per `GET /api/nearest?x=&y=&z=`
+  (`spansh_nearest_system`, ohne Filter) das nächste bekannte System, plottet neu und setzt das
+  echte System davor/dahinter (`NOT_IN_SPANSH`). Koordinaten: Start aus dem Journal, sonst
+  `locate_system` (bekannte Ziele, EDSM). EDSM blockt die API derzeit mit HTTP 403.
 - GUI: `RoutePanel.v_kind` „exo“/„plotter“ blendet `_exo_rows`/`_plot_rows` um; Ergebnis nach
   `APP_DIR/PLOTTER_FILE` (`route_plotter.csv`) + Koordinatendatei, `route_file` merkt die zuletzt
   gezeigte Route. Spalte „Body-Namen“ heißt bei der Plotter-Datei „Hinweis“.

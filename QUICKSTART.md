@@ -36,7 +36,8 @@ Die Reiter „Proben an Bord“ und „Statistik“ zeigen, was du dabei hast un
 
 Reiter „Einstellungen“ → oben **„Ziel-Route (Galaxy Plotter)“** → Ziel eintragen →
 **„Route berechnen“**. Das Schiff kommt aus dem Journal (Sprungweite steht daneben), Start ist
-deine Position. Geflogen wird wie oben; die Spalte „Hinweis“ zeigt Tankstopps und Neutronensterne.
+deine Position; kennt Spansh dein System noch nicht, beginnt die Route beim nächsten bekannten.
+Geflogen wird wie oben; die Spalte „Hinweis“ zeigt Tankstopps und Neutronensterne.
 
 ## Punkt auf einem Planeten anfliegen
 

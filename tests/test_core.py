@@ -843,6 +843,115 @@ class GalaxyPlotterTest(unittest.TestCase):
                                      log=Log(), timeout_s=250, clock=lambda: next(t))
         self.assertIn("laenger", str(cm.exception))
 
+    def test_standard_optionen_wie_website(self):
+        fake = FakePlotter(queued=0)
+        ship = core.ship_from_loadout(make_loadout())
+        core.spansh_galaxy_route("A", "B", ship, call=fake, pause=0, log=Log())
+        form = fake.calls[0][2]
+        self.assertEqual(form["algorithm"], "optimistic")
+        self.assertEqual((form["use_supercharge"], form["refuel_every_scoopable"],
+                          form["use_injections"], form["use_injections_when_required"],
+                          form["exclude_secondary"], form["is_supercharged"],
+                          form["cargo"], form["reserve_size"]), (1, 1, 0, 0, 0, 0, 0, 0))
+        fake = FakePlotter(queued=0)
+        core.spansh_galaxy_route("A", "B", ship, {"algorithm": "beam",
+                                 "use_injections_when_required": True},
+                                 call=fake, pause=0, log=Log())
+        self.assertEqual((fake.calls[0][2]["algorithm"],
+                          fake.calls[0][2]["use_injections_when_required"]), ("beam", 1))
+        with self.assertRaises(core.ExobioError):
+            core.spansh_galaxy_route("A", "B", ship, {"algorithm": "zufall"}, call=fake,
+                                     pause=0, log=Log())
+
+    def test_fehlertext_unbekanntes_system(self):
+        e = core._spansh_error("Could not find starting system", "X: ")
+        assert isinstance(e, core.SpanshUnknownSystem)
+        self.assertEqual(e.which, "source")
+        self.assertIn("Startsystem", str(e))
+        e = core._spansh_error("Could not find finishing system", "")
+        assert isinstance(e, core.SpanshUnknownSystem)
+        self.assertEqual(e.which, "destination")
+        e = core._spansh_error("Something else", "X: ")
+        self.assertNotIsInstance(e, core.SpanshUnknownSystem)
+        self.assertEqual(str(e), "X: Something else")
+
+
+class FakeUnknownPlotter(FakePlotter):
+    """Wie FakePlotter, kennt aber manche Systeme nicht und hat /nearest."""
+
+    def __init__(self, unknown, nearest):
+        super().__init__(queued=0)
+        self.unknown, self.nearest = unknown, nearest
+
+    def __call__(self, method, path, body=None, form=None):
+        if method == "POST" and form is not None:
+            if form["source"] in self.unknown:
+                self.calls.append((method, path, form))
+                raise core._spansh_error("Could not find starting system", "")
+            if form["destination"] in self.unknown:
+                self.calls.append((method, path, form))
+                raise core._spansh_error("Could not find finishing system", "")
+        if path.startswith("/nearest?"):
+            self.calls.append((method, path, form))
+            name, x, y, z, d = self.nearest.pop(0)
+            return {"system": {"name": name, "x": x, "y": y, "z": z, "distance": d}}
+        return super().__call__(method, path, body, form)
+
+
+class GalaxyFallbackTest(unittest.TestCase):
+    def setUp(self):
+        self.ship = core.ship_from_loadout(make_loadout())
+
+    def test_start_unbekannt(self):
+        fake = FakeUnknownPlotter({"Testsystem Neu"},
+                                  [("Testsystem Start", 0, 0, 0, 3.0)])
+        log = Log()
+        route = core.plot_galaxy_route("Testsystem Neu", "Testsystem Ziel", self.ship,
+                                       log=log, call=fake, source_coords=(-3, 0, 0),
+                                       locate=lambda _n: self.fail("kein locate noetig"),
+                                       pause=0)
+        self.assertEqual([n["name"] for n in route],
+                         ["Testsystem Neu", "Testsystem Start", "Testsystem N",
+                          "Testsystem T", "Testsystem Ziel"])
+        self.assertEqual(route[0]["body_names"], [core.NOT_IN_SPANSH])
+        self.assertEqual((route[0]["x"], route[0]["z"]), (-3.0, 0.0))
+        posts = [c for c in fake.calls if c[0] == "POST"]
+        self.assertEqual([p[2]["source"] for p in posts], ["Testsystem Neu", "Testsystem Start"])
+        near = [c[1] for c in fake.calls if c[1].startswith("/nearest")][0]
+        self.assertIn("x=-3.0", near)
+        self.assertTrue(any("HINWEIS" in m and "Testsystem Start" in m and "3.0 ly" in m
+                            for m in log.err), log.err)
+
+    def test_ziel_unbekannt_und_start_unbekannt(self):
+        fake = FakeUnknownPlotter({"Testsystem Neu", "Testsystem Fern"},
+                                  [("Testsystem Start", 0, 0, 0, 3.0),
+                                   ("Testsystem Ziel", 60, 0, 90, 5.0)])
+        route = core.plot_galaxy_route(
+            "Testsystem Neu", "Testsystem Fern", self.ship, log=Log(), call=fake,
+            locate=lambda n: {"Testsystem Neu": (-3, 0, 0),
+                              "Testsystem Fern": {"x": 60, "y": 0, "z": 95}}[n],
+            pause=0)
+        self.assertEqual([n["name"] for n in route][0], "Testsystem Neu")
+        self.assertEqual([n["name"] for n in route][-2:], ["Testsystem Ziel", "Testsystem Fern"])
+        self.assertEqual(route[-1]["body_names"], [core.NOT_IN_SPANSH])
+        self.assertEqual(route[-1]["z"], 95.0)
+
+    def test_ohne_koordinaten_bleibt_fehler(self):
+        fake = FakeUnknownPlotter({"Testsystem Tippfehler"}, [])
+        with self.assertRaises(core.SpanshUnknownSystem) as cm:
+            core.plot_galaxy_route("Testsystem Start", "Testsystem Tippfehler", self.ship,
+                                   log=Log(), call=fake, locate=lambda _n: None, pause=0)
+        self.assertIn("Zielsystem", str(cm.exception))
+
+    def test_naechstes_ist_dasselbe_system(self):
+        fake = FakeUnknownPlotter({"Testsystem Neu"}, [("Testsystem Neu", 0, 0, 0, 0.0)])
+        with self.assertRaises(core.SpanshUnknownSystem):
+            core.plot_galaxy_route("Testsystem Neu", "Testsystem Ziel", self.ship, log=Log(),
+                                   call=fake, source_coords={"x": 0, "y": 0, "z": 0}, pause=0)
+
+    def test_bekanntes_ziel_ohne_netz(self):
+        self.assertEqual(core.locate_system("  SOL "), (0.0, 0.0, 0.0))
+
 
 class RouteMapDataTest(unittest.TestCase):
     def test_match_route_coords(self):

@@ -543,8 +543,30 @@ SPANSH_ERRORS = {
 }
 
 
+# Fehlertexte, bei denen Spansh ein System nicht kennt -> welches Ende der Route
+SPANSH_UNKNOWN = {"could not find starting system": "source",
+                  "could not find finishing system": "destination"}
+
+
+class SpanshUnknownSystem(ExobioError):
+    """Spansh kennt Start- oder Zielsystem nicht; which = 'source' oder 'destination'."""
+
+    def __init__(self, msg, which):
+        super().__init__(msg)
+        self.which = which
+
+
+def _spansh_error(text, prefix):
+    """Fehler aus einem Spansh-Fehlertext, auf Deutsch, mit passender Klasse."""
+    key = text.strip().lower()
+    msg = prefix + SPANSH_ERRORS.get(key, text.strip())
+    if key in SPANSH_UNKNOWN:
+        return SpanshUnknownSystem(msg, SPANSH_UNKNOWN[key])
+    return ExobioError(msg)
+
+
 def _spansh_error_text(err):
-    """Fehlertext aus einer Spansh-Fehlerantwort ({"error": "..."}), sonst ''."""
+    """Roher Fehlertext aus einer Spansh-Fehlerantwort ({"error": "..."}), sonst ''."""
     try:
         data = json.loads(err.read().decode("utf-8"))
     except (OSError, ValueError, UnicodeDecodeError):
@@ -552,7 +574,7 @@ def _spansh_error_text(err):
     text = data.get("error") if isinstance(data, dict) else None
     if not isinstance(text, str):
         return ""
-    return SPANSH_ERRORS.get(text.strip().lower(), text.strip())
+    return text.strip()
 
 
 def spansh_call(method, path, body=None, form=None):
@@ -576,7 +598,7 @@ def spansh_call(method, path, body=None, form=None):
             raise ExobioError("Spansh: Suche nicht gefunden (Link pruefen).") from None
         if e.code == 400:
             if detail:
-                raise ExobioError(f"Spansh hat die Anfrage abgelehnt: {detail}") from None
+                raise _spansh_error(detail, "Spansh hat die Anfrage abgelehnt: ") from None
             raise ExobioError("Spansh hat die Suche abgelehnt (HTTP 400). Filter der "
                               "Suche oder Startposition pruefen.") from None
         raise ExobioError(f"Spansh antwortet mit HTTP {e.code}. Spaeter erneut "
@@ -746,8 +768,14 @@ def _fsd_table():
 
 FSD_DATA = _fsd_table()
 
+# Standard wie vom Nutzer auf der Website genutzt (Supercharge, jede Scoop-Gelegenheit, Optimistic)
 GALAXY_OPTIONS = {"use_supercharge": True, "refuel_every_scoopable": True,
-                  "use_injections": False, "exclude_secondary": False}
+                  "use_injections": False, "use_injections_when_required": False,
+                  "exclude_secondary": False, "algorithm": "optimistic"}
+# Routing-Algorithmen des Plotters: Wert fuer Spansh -> Name auf der Website
+GALAXY_ALGORITHMS = {"beam": "Beam", "fuel": "Fuel", "fuel_jumps": "Fuel Jumps",
+                     "guided": "Guided", "optimistic": "Optimistic",
+                     "pessimistic": "Pessimistic"}
 GALAXY_POLL_S = 2.0
 GALAXY_TIMEOUT_S = 600
 PLOTTER_FILE = "route_plotter.csv"
@@ -825,18 +853,20 @@ def spansh_galaxy_route(source, destination, ship, options=None, log=default_log
     """Route per Spansh Galaxy Plotter. Rueckgabe: Knoten wie bei plan_route
     (name, bodies=0, body_names = Hinweise wie 'tanken', x/y/z), Start zuerst."""
     opts = dict(GALAXY_OPTIONS, **(options or {}))
+    if opts["algorithm"] not in GALAXY_ALGORITHMS:
+        raise ExobioError(f"Galaxy Plotter: unbekannter Algorithmus '{opts['algorithm']}'.")
     form = {
         "source": source, "destination": destination, "is_supercharged": 0,
         "use_supercharge": int(bool(opts["use_supercharge"])),
         "use_injections": int(bool(opts["use_injections"])),
-        "use_injections_when_required": 0,
+        "use_injections_when_required": int(bool(opts["use_injections_when_required"])),
         "exclude_secondary": int(bool(opts["exclude_secondary"])),
         "refuel_every_scoopable": int(bool(opts["refuel_every_scoopable"])),
         "fuel_power": ship["fuel_power"], "fuel_multiplier": ship["fuel_multiplier"],
         "optimal_mass": ship["optimal_mass"], "base_mass": ship["base_mass"],
         "tank_size": ship["tank_size"], "internal_tank_size": ship["internal_tank_size"],
         "reserve_size": 0, "max_fuel_per_jump": ship["max_fuel_per_jump"],
-        "range_boost": ship["range_boost"], "max_time": 60, "cargo": 0, "algorithm": "beam",
+        "range_boost": ship["range_boost"], "max_time": 60, "cargo": 0, "algorithm": opts["algorithm"],
         "supercharge_multiplier": ship["supercharge_multiplier"],
         "injection_multiplier": ship["injection_multiplier"],
     }
@@ -855,8 +885,7 @@ def spansh_galaxy_route(source, destination, ship, options=None, log=default_log
             break
         if status == "error":
             err = str(data.get("error") or "unbekannter Fehler")
-            raise ExobioError("Spansh konnte keine Route berechnen: "
-                              + SPANSH_ERRORS.get(err.strip().lower(), err))
+            raise _spansh_error(err, "Spansh konnte keine Route berechnen: ")
         if status != "queued":
             raise ExobioError(f"Spansh: unerwarteter Status '{status}' (Format geaendert?).")
         waited = clock() - started
@@ -891,6 +920,90 @@ def spansh_galaxy_route(source, destination, ship, options=None, log=default_log
     n_neutron = sum("Neutronenstern" in n["body_names"] for n in route)
     log(f"Galaxy Plotter: {len(route) - 1} Spruenge, {total:.0f} ly, "
         f"{n_neutron} Neutronensterne, {n_refuel} Tankstopps")
+    return route
+
+
+NOT_IN_SPANSH = "nicht bei Spansh"
+
+
+def _xyz(coords):
+    """(x, y, z) aus einem Tupel/einer Liste oder einem dict mit x/y/z."""
+    if isinstance(coords, dict):
+        return float(coords["x"]), float(coords["y"]), float(coords["z"])
+    x, y, z = coords
+    return float(x), float(y), float(z)
+
+
+def spansh_nearest_system(coords, call=spansh_call):
+    """Naechstes System, das Spansh kennt (ohne Filter): {name, x, y, z, distance}."""
+    x, y, z = _xyz(coords)
+    data = call("GET", "/nearest?" + urllib.parse.urlencode({"x": x, "y": y, "z": z}))
+    s = data.get("system")
+    try:
+        return {"name": str(s["name"]), "x": float(s["x"]), "y": float(s["y"]),
+                "z": float(s["z"]), "distance": float(s.get("distance") or 0.0)}
+    except (KeyError, TypeError, ValueError, AttributeError):
+        raise ExobioError("Spansh: kein System in der Naehe gefunden "
+                          "(Format geaendert?).") from None
+
+
+def locate_system(name, cache=None, log=default_log):
+    """Koordinaten eines Systems: bekannte Ziele, sonst EDSM (mit Cache). None = unbekannt."""
+    key = name.strip().lower()
+    if key in KNOWN_TARGETS:
+        return KNOWN_TARGETS[key]
+    if requests is None:
+        return None
+    own = cache is None
+    if own:
+        cache = load_cache()
+    coords = fetch_coords_edsm(name.strip(), cache, log)
+    if own:
+        save_cache(cache)
+    return _xyz(coords) if coords else None
+
+
+def plot_galaxy_route(source, destination, ship, options=None, log=default_log,
+                      call=spansh_call, source_coords=None, locate=None, **wait):
+    """spansh_galaxy_route mit Ausweichen: Kennt Spansh Start oder Ziel nicht (neu entdeckt),
+    wird ab/bis zum naechstgelegenen bekannten System geplottet und das echte System als
+    eigene Zeile davor/dahinter gesetzt (Hinweis NOT_IN_SPANSH).
+
+    source_coords: Koordinaten des Starts (aus dem Journal), sonst ueber locate(name)
+    locate:        name -> (x, y, z) oder None; Standard locate_system (bekannte Ziele, EDSM)
+    wait:          pause / timeout_s / clock fuer spansh_galaxy_route"""
+    find = locate or (lambda name: locate_system(name, log=log))
+    names = {"source": source, "destination": destination}
+    real: dict[str, dict | None] = {"source": None, "destination": None}  # echte Endpunkte, Spansh unbekannt
+    while True:
+        try:
+            route = spansh_galaxy_route(names["source"], names["destination"], ship, options,
+                                        log=log, call=call, **wait)
+            break
+        except SpanshUnknownSystem as e:
+            which = e.which
+            if real[which] is not None:  # schon ausgewichen, trotzdem unbekannt
+                raise
+            name = names[which]
+            coords = source_coords if which == "source" and source_coords else find(name)
+            if not coords:  # z. B. Tippfehler: dann passt die Meldung von Spansh
+                raise
+            near = spansh_nearest_system(coords, call=call)
+            if near["name"].strip().lower() == name.strip().lower():
+                raise
+            x, y, z = _xyz(coords)
+            real[which] = {"name": name, "bodies": 0, "x": x, "y": y, "z": z,
+                           "body_names": [NOT_IN_SPANSH]}
+            names[which] = near["name"]
+            what, way = (("Startsystem", "beginnt") if which == "source"
+                         else ("Zielsystem", "endet"))
+            log(f"HINWEIS: {what} {name} ist Spansh nicht bekannt. Die Route {way} beim "
+                f"naechsten bekannten System {near['name']} ({near['distance']:.1f} ly "
+                f"entfernt).", err=True)
+    if real["source"]:
+        route.insert(0, real["source"])
+    if real["destination"]:
+        route.append(real["destination"])
     return route
 
 

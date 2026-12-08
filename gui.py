@@ -292,6 +292,10 @@ class RoutePanel(ttk.Frame):
         self.v_plot_refuel = tk.BooleanVar(value=s.get("plot_refuel", True))
         self.v_plot_inject = tk.BooleanVar(value=s.get("plot_inject", False))
         self.v_plot_secondary = tk.BooleanVar(value=s.get("plot_secondary", False))
+        self.v_plot_inject_req = tk.BooleanVar(value=s.get("plot_inject_required", False))
+        algo = s.get("plot_algorithm", core.GALAXY_OPTIONS["algorithm"])
+        self.v_plot_algo = tk.StringVar(value=core.GALAXY_ALGORITHMS.get(
+            algo, core.GALAXY_ALGORITHMS[core.GALAXY_OPTIONS["algorithm"]]))
         self.v_ship = tk.StringVar(value="(wird gelesen ...)")
         self.route_file = s.get("route_file")  # zuletzt angezeigte Routendatei
 
@@ -438,11 +442,17 @@ class RoutePanel(ttk.Frame):
         ttk.Button(f, text="Neu lesen", command=self.refresh_ship).pack(side="left")
         ttk.Label(f, textvariable=self.v_ship).pack(side="left", padx=(8, 0))
         head("Optionen")
-        for text, var in (("Neutronensterne nutzen (Boost)", self.v_plot_neutron),
-                          ("An jedem Scoop-Stern tanken", self.v_plot_refuel),
-                          ("FSD-Injektionen nutzen", self.v_plot_inject),
-                          ("Sekundaersterne meiden", self.v_plot_secondary)):
+        for text, var in (("Neutronensterne nutzen (Supercharge)", self.v_plot_neutron),
+                          ("FSD-Injektionen immer nutzen", self.v_plot_inject),
+                          ("FSD-Injektionen nur wenn noetig", self.v_plot_inject_req),
+                          ("Sekundaersterne meiden", self.v_plot_secondary),
+                          ("An jedem Scoop-Stern tanken", self.v_plot_refuel)):
             line(ttk.Checkbutton(form, text=text, variable=var))
+        f = line(ttk.Frame(form), pady=(4, 1))
+        ttk.Label(f, text="Algorithmus:").pack(side="left")
+        self.c_plot_algo = ttk.Combobox(f, textvariable=self.v_plot_algo, state="readonly",
+                                        width=14, values=list(core.GALAXY_ALGORITHMS.values()))
+        self.c_plot_algo.pack(side="left", padx=(4, 0))
         line(ttk.Label(form, text="Spansh rechnet die Route; das dauert Sekunden bis Minuten.",
                        style="Hint.TLabel"), pady=(6, 1))
 
@@ -739,12 +749,22 @@ class RoutePanel(ttk.Frame):
                 "options": {"use_supercharge": self.v_plot_neutron.get(),
                             "refuel_every_scoopable": self.v_plot_refuel.get(),
                             "use_injections": self.v_plot_inject.get(),
-                            "exclude_secondary": self.v_plot_secondary.get()}}
+                            "use_injections_when_required": self.v_plot_inject_req.get(),
+                            "exclude_secondary": self.v_plot_secondary.get(),
+                            "algorithm": self._plot_algorithm()}}
+
+    def _plot_algorithm(self):
+        """Gewaehlter Algorithmus als Spansh-Wert (Anzeige = Name wie auf der Website)."""
+        label = self.v_plot_algo.get()
+        for key, name in core.GALAXY_ALGORITHMS.items():
+            if name == label:
+                return key
+        return core.GALAXY_OPTIONS["algorithm"]
 
     @staticmethod
     def _plot_job(p, log):
         """Laeuft im Hintergrund-Thread: keine tkinter-Aufrufe!"""
-        start = p["start"]
+        start, pos = p["start"], None
         if start is None:
             pos = core.find_current_position()
             if pos is None:
@@ -754,7 +774,9 @@ class RoutePanel(ttk.Frame):
         ship = core.ship_from_loadout(core.latest_loadout())
         log(f"Schiff aus dem Journal: {ship['ship']}, Sprungweite "
             f"{core.max_jump_range(ship):.1f} ly")
-        route = core.spansh_galaxy_route(start, p["destination"], ship, p["options"], log=log)
+        # kennt Spansh Start/Ziel nicht (neu entdeckt): ab/bis zum naechsten bekannten System
+        route = core.plot_galaxy_route(start, p["destination"], ship, p["options"], log=log,
+                                       source_coords=pos)
         out = core.save_route(str(APP_DIR / core.PLOTTER_FILE), route, log)
         log(f"Route geschrieben nach: {os.path.basename(out)}")
         try:
@@ -806,6 +828,7 @@ class RoutePanel(ttk.Frame):
         else:
             self.v_summary.set(f"{len(route) - 1} Ziele, {st['length']:.0f} ly gesamt "
                                f"-> {os.path.basename(result['out'])}")
+        self.app.status("Route berechnet.")  # alten FEHLER in der Statusleiste ersetzen
 
     def _on_compute_error(self, msg):
         self._set_busy(False)
@@ -910,6 +933,8 @@ class RoutePanel(ttk.Frame):
             "plot_neutron": self.v_plot_neutron.get(), "plot_refuel": self.v_plot_refuel.get(),
             "plot_inject": self.v_plot_inject.get(),
             "plot_secondary": self.v_plot_secondary.get(),
+            "plot_inject_required": self.v_plot_inject_req.get(),
+            "plot_algorithm": self._plot_algorithm(),
             "route_file": self.route_file,
         }
 
@@ -1834,7 +1859,7 @@ class App(tk.Tk):
 
     def comboboxes(self):
         """Alle Comboboxen (deren Auswahlliste ist ein tk-Widget und braucht eigene Farben)."""
-        return [self.route.c_target, self.route.c_plot_target]
+        return [self.route.c_target, self.route.c_plot_target, self.route.c_plot_algo]
 
     # --- Live-Modus ---
     def set_watcher(self, watcher, current_system):
