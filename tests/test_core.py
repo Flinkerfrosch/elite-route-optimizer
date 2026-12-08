@@ -696,6 +696,37 @@ class SpanshTest(unittest.TestCase):
         self.assertIn("Systeme in der Spansh-Suche: 5", log.out)
 
 
+class RouteMapDataTest(unittest.TestCase):
+    def test_match_route_coords(self):
+        rows = [{"name": "Testsystem A"}, {"name": "Testsystem B"}, {"name": "Testsystem C"}]
+        data = {"systems": [{"name": "testsystem b", "x": 1, "y": 2, "z": 3},
+                            {"name": "Testsystem A", "x": "0.5", "y": 0, "z": -1},
+                            {"name": "Testsystem C", "x": None, "y": 0, "z": 0}]}
+        self.assertEqual(core.match_route_coords(rows, data),
+                         [(0.5, 0.0, -1.0), (1.0, 2.0, 3.0), None])
+        self.assertEqual(core.match_route_coords(rows, None), [None, None, None])
+
+    def test_round_trip_with_route_file(self):
+        route = [{"name": "Testsystem A", "bodies": 0, "body_names": [], "x": 0, "y": 0, "z": 0},
+                 {"name": "Testsystem B", "bodies": 2, "body_names": ["1", "2"],
+                  "x": 10, "y": 0, "z": 5}]
+        with tempfile.TemporaryDirectory() as d:
+            out = os.path.join(d, "route.csv")
+            core.write_route(out, route)
+            core.write_route_coords(core.coords_path_for(out), route)
+            rows = core.read_route(out)
+            xyz = core.match_route_coords(rows, core.load_route_coords(core.coords_path_for(out)))
+            self.assertEqual(xyz, [(0.0, 0.0, 0.0), (10.0, 0.0, 5.0)])
+
+    def test_nice_length(self):
+        self.assertEqual(core.nice_length(0), 0)
+        self.assertEqual(core.nice_length(7.3), 5)
+        self.assertEqual(core.nice_length(180), 100)
+        self.assertEqual(core.nice_length(260), 200)
+        self.assertEqual(core.nice_length(1), 1)
+        self.assertAlmostEqual(core.nice_length(0.03), 0.02)
+
+
 class SurfaceNavTest(unittest.TestCase):
     R = 1_000_000.0  # erfundener Planetenradius in m
 

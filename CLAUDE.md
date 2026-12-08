@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Werkzeuge für Exobiologie in Elite Dangerous (Windows, Python 3). Kein Paket, kein Build,
 kein Linter. Einzige optionale Abhängigkeit: `requests` (nur für den EDSM-Fallback).
-Hauptweg ist die tkinter-Oberfläche `gui.py` (offen: 2c Karte, 2d dunkles Theme).
+Hauptweg ist die tkinter-Oberfläche `gui.py` (offen: 2d dunkles Theme).
 
 - `exobio_core.py`: die gesamte Logik (Route, Proben, Statistik, Journal-Lesen)
 - `optimizer.py`: Spansh-Bodysuche (CSV) → gefilterte, optimierte Route → `route.csv` für das EDMC-Plugin SpanshRouter
@@ -17,7 +17,11 @@ Hauptweg ist die tkinter-Oberfläche `gui.py` (offen: 2c Karte, 2d dunkles Theme
   Statistik / Meldungen (`RoutePanel`, `OnhandPanel`, `StatsPanel`, `MessagesPanel` bekommen
   beliebige Eltern-Frames). `RoutePanel` baut zwei Seiten: `_build_flight` = Reiter Route
   (Flugansicht: Knöpfe oben, Rest Tabelle, schmal ziehbar bis ~480 px) und `_build_settings` =
-  `settings_page` für den Reiter Einstellungen (einspaltig). Reiter Koordinaten (`NavPanel`):
+  `settings_page` für den Reiter Einstellungen (einspaltig). Reiter Karte (`RouteMap`, Canvas,
+  wird vor `RoutePanel` erzeugt): `set_route(rows, coords_path)` liest `_coords.json` über
+  `core.match_route_coords`, zeichnet X/Z (Norden = +Z), Fortschritt/Markierung kommen aus
+  `RoutePanel` (`_show_progress` und Tabellenauswahl rufen `map.redraw()`, das nur im sichtbaren
+  Reiter zeichnet). Einpassen nur auf die Route, nicht aufs Korridor-Ziel. Reiter Koordinaten (`NavPanel`):
   liest alle 250 ms `Status.json` (nur bei offenem Reiter oder Overlay), Ziel per Eingabe oder
   Liste (`core.BUILTIN_SPOTS` + eigene Punkte in den Einstellungen unter `nav`). `NavOverlay` =
   randloses `Toplevel` mit `-transparentcolor`, per ctypes klick-durchlässig (WS_EX_TRANSPARENT),

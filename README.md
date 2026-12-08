@@ -181,7 +181,7 @@ fliegen willst. Nicht beides gleichzeitig nutzen, sonst kopieren beide.
 
 | Datei | Zweck |
 |---|---|
-| `gui.py` / `gui.bat` | Oberfläche: Route berechnen/laden, Systeme kopieren, Proben, Statistik, Koordinaten-Navigation mit Overlay (Doppelklick auf `gui.bat`) |
+| `gui.py` / `gui.bat` | Oberfläche: Route berechnen/laden, Karte, Systeme kopieren, Proben, Statistik, Koordinaten-Navigation mit Overlay (Doppelklick auf `gui.bat`) |
 | `gui_settings.json` | Letzte Eingaben, Fenstergröße und eigene gemerkte Punkte der Oberfläche; Löschen entfernt auch die gemerkten Punkte |
 | `optimizer.py` | Das Skript (Filter + Routing + Export) |
 | `exobio_core.py` | Gemeinsame Logik aller Skripte (und der geplanten GUI); muss neben den Skripten liegen |
@@ -208,6 +208,16 @@ In der Oberfläche: Reiter „Proben an Bord“. Im Terminal: `python onhand.py 
 Zeigt die fertig analysierten, noch nicht verkauften Proben: Anzahl pro Art/Variante,
 Liste mit Uhrzeit (Ortszeit) und Körper, plus eine angefangene Probe (1/3, 2/3).
 Liest alle Journals: Analyse = dazu, Verkauf bei Vista Genomics = weg, Tod = alles weg.
+
+## Karte (Reiter „Karte“)
+
+Draufsicht der Route (X/Z, oben = Richtung Sagittarius A*): grün der Start, grau besucht,
+orange das aktuelle System, rot das nächste Ziel; der Ring zeigt die markierte Tabellenzeile.
+Mausrad zoomt, Ziehen verschiebt, Doppelklick zeigt wieder alles. Mausover zeigt den
+Systemnamen, ein Klick auf einen Punkt markiert die Zeile in der Tabelle. Bei einer
+Korridor-Route zeigt die gestrichelte Linie die Richtung zum Ziel.
+Die Koordinaten kommen aus `<Routendatei>_coords.json`, die beim Berechnen geschrieben wird;
+fehlt sie (ältere Route), sagt die Karte das, und „Route berechnen“ legt sie an.
 
 ## Koordinaten auf einem Planeten anfliegen (Reiter „Koordinaten“)
 

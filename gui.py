@@ -2,7 +2,7 @@
 """
 Oberflaeche fuer die Exobiologie-Tools (tkinter, nur Standardbibliothek).
 
-Reiter: Route + Einstellungen (optimizer), Proben (onhand), Statistik (stats),
+Reiter: Route + Karte + Einstellungen (optimizer), Proben (onhand), Statistik (stats),
 Koordinaten (Ziel auf einem Planeten anfliegen, Overlay), Meldungen.
 Die Logik steckt in exobio_core.py; hier nur Eingaben und Anzeige.
 Langsame Arbeit (Route berechnen, alle Journals lesen) laeuft in einem
@@ -324,6 +324,7 @@ class RoutePanel(ttk.Frame):
         ])
         frame.pack(fill="both", expand=True, pady=(4, 0))
         self.tree.bind("<Double-1>", self._on_double_click)
+        self.tree.bind("<<TreeviewSelect>>", lambda e: self.app.map.redraw())
 
     def compute_from_settings(self):
         """Knopf im Reiter Einstellungen: zur Route wechseln und berechnen."""
@@ -450,6 +451,7 @@ class RoutePanel(ttk.Frame):
                 mark = MARK_DONE if i < p else MARK_HERE if i == p else \
                     MARK_NEXT if i == p + 1 else ""
             self.tree.set(str(i), "st", mark)
+        self.app.map.redraw()
 
     # --- Berechnen ---
     def collect_params(self):
@@ -566,12 +568,14 @@ class RoutePanel(ttk.Frame):
         if route is None:
             # Alte Route nicht stehen lassen, sonst sieht es aus, als waere sie neu
             self.show_rows([])
+            self.app.map.set_route([], None)
             self.v_summary.set("Keine Route berechnet (siehe Reiter Meldungen), "
                                "Ausgabedatei unveraendert.")
             return
         st = result["stats"]
         self.show_rows(core.route_rows(route))
         self.progress_name = None
+        self.app.map.set_route(self.rows, core.coords_path_for(result["out"]))
         self._after_rows()
         self.v_summary.set(f"{len(route) - 1} Ziele, {st['length']:.0f} ly gesamt "
                            f"-> {os.path.basename(result['out'])}")
@@ -618,6 +622,7 @@ class RoutePanel(ttk.Frame):
                 self.log(f"FEHLER: {e}", err=True)
             return
         self.show_rows(rows)
+        self.app.map.set_route(rows, core.coords_path_for(path))
         idx = self._row_of(self.last_selected)  # zuletzt markiertes System wiederherstellen
         if idx is not None:
             self._select(idx)
@@ -905,6 +910,246 @@ class MessagesPanel(ttk.Frame):
         self.text.configure(state="normal")
         self.text.delete("1.0", "end")
         self.text.configure(state="disabled")
+
+
+# ----------------------------
+# Reiter: Karte (Draufsicht der Route)
+# ----------------------------
+MAP_COLORS = {
+    "bg": "#ffffff", "frame": "#c0c0c0", "line": "#9aa5b1", "line_done": "#cfcfcf",
+    "point": "#1f5fa8", "done": "#b0b0b0", "start": "#2e7d32", "here": "#ff8c00",
+    "next": "#c62828", "sel": "#000000", "target": "#7b1fa2", "text": "#333333",
+    "hint": "#666666",
+}
+
+
+class RouteMap(ttk.Frame):
+    """Draufsicht X/Z (Norden = Richtung Sagittarius A*). Koordinaten aus <Route>_coords.json.
+    Mausrad zoomt, Ziehen verschiebt, Klick markiert die Zeile in der Tabelle."""
+
+    PICK_PX = 9
+
+    def __init__(self, parent, app):
+        super().__init__(parent, padding=4)
+        self.app = app
+        self.pts = []          # (Zeilenindex, x, z) - nur Zeilen mit Koordinaten
+        self.target = None     # (x, z) des Korridor-Ziels
+        self.empty_text = "Keine Route geladen."
+        self.s, self.ox, self.oy = 1.0, 0.0, 0.0  # Bildschirm = (x*s + ox, -z*s + oy)
+        self.user_view = False  # nach Zoom/Verschieben nicht mehr automatisch einpassen
+        self._drag = None
+        self._hover = None
+        self._fit_size = None   # Canvas-Groesse beim letzten Einpassen
+
+        self.v_info = tk.StringVar(value="")
+        ttk.Label(self, textvariable=self.v_info, anchor="w").pack(fill="x")
+        c = self.canvas = tk.Canvas(self, bg=MAP_COLORS["bg"], highlightthickness=1,
+                                    highlightbackground=MAP_COLORS["frame"])
+        c.pack(fill="both", expand=True, pady=(4, 0))
+        ttk.Label(self, text="Mausrad: Zoom | Ziehen: verschieben | Klick: Zeile markieren | "
+                  "Doppelklick: alles zeigen", foreground=MAP_COLORS["hint"],
+                  wraplength=460, justify="left").pack(anchor="w", pady=(4, 0))
+        c.bind("<Configure>", lambda e: self.redraw())
+        c.bind("<MouseWheel>", self._wheel)
+        c.bind("<ButtonPress-1>", self._press)
+        c.bind("<B1-Motion>", self._motion)
+        c.bind("<ButtonRelease-1>", self._release)
+        c.bind("<Double-1>", lambda e: self.fit())
+        c.bind("<Motion>", self._hover_at)
+        c.bind("<Leave>", lambda e: self._set_hover(None))
+        self.bind("<Map>", lambda e: self.redraw())  # Reiter wird sichtbar
+
+    # --- Daten ---
+    def set_route(self, rows, coords_path):
+        """Neue Route: Koordinaten zu den Tabellenzeilen suchen und alles einpassen."""
+        self.pts, self.target = [], None
+        if not rows:
+            self.empty_text = "Keine Route geladen."
+            self.v_info.set("")
+        else:
+            data = None
+            try:
+                data = core.load_route_coords(coords_path) if coords_path else None
+            except core.ExobioError as e:
+                self.empty_text = f"FEHLER: {e}"
+            else:
+                self.empty_text = ("Keine Koordinaten zu dieser Route: Route neu berechnen, "
+                                   "dann erscheint die Karte.")
+            xyz = core.match_route_coords(rows, data)
+            self.pts = [(i, p[0], p[2]) for i, p in enumerate(xyz) if p is not None]
+            if data and isinstance(data.get("target"), dict):
+                try:
+                    self.target = (float(data["target"]["x"]), float(data["target"]["z"]))
+                except (KeyError, TypeError, ValueError):
+                    self.target = None
+            missing = len(rows) - len(self.pts)
+            self.v_info.set(f"{len(rows)} Systeme" + (f", {missing} ohne Koordinaten"
+                                                      if missing and self.pts else ""))
+        self.user_view = False
+        self._hover = None
+        self._fit_size = None
+        self.fit()
+
+    # --- Ansicht ---
+    def fit(self):
+        """Route einpassen. Ein fernes Korridor-Ziel zaehlt nicht mit (sonst wird die Route
+        zum Klumpen); die gestrichelte Linie zeigt die Richtung."""
+        self.user_view = False
+        w, h = self.canvas.winfo_width(), self.canvas.winfo_height()
+        pts = [(x, z) for _, x, z in self.pts]
+        if pts and w > 20 and h > 20:
+            xs, zs = [p[0] for p in pts], [p[1] for p in pts]
+            m = 24
+            dx, dz = max(max(xs) - min(xs), 1.0), max(max(zs) - min(zs), 1.0)
+            self.s = min((w - 2 * m) / dx, (h - 2 * m) / dz)
+            cx, cz = (max(xs) + min(xs)) / 2, (max(zs) + min(zs)) / 2
+            self.ox, self.oy = w / 2 - cx * self.s, h / 2 + cz * self.s
+            self._fit_size = (w, h)
+        self.redraw()
+
+    def _xy(self, x, z):
+        return x * self.s + self.ox, -z * self.s + self.oy
+
+    def _wheel(self, event):
+        if not self.pts:
+            return
+        f = 1.25 if event.delta > 0 else 0.8
+        self.s *= f
+        self.ox = event.x - (event.x - self.ox) * f
+        self.oy = event.y - (event.y - self.oy) * f
+        self.user_view = True
+        self.redraw()
+
+    def _press(self, event):
+        self._drag = (event.x, event.y, False)
+
+    def _motion(self, event):
+        if not self._drag:
+            return
+        x0, y0, moved = self._drag
+        if not moved and abs(event.x - x0) + abs(event.y - y0) < 4:
+            return
+        self.ox += event.x - x0
+        self.oy += event.y - y0
+        self._drag = (event.x, event.y, True)
+        self.user_view = True
+        self.redraw()
+
+    def _release(self, event):
+        drag, self._drag = self._drag, None
+        if drag and not drag[2]:  # Klick ohne Ziehen
+            idx = self._nearest(event.x, event.y)
+            if idx is not None:
+                route = self.app.route
+                route._select(idx)
+                self.app.status(f"Markiert: {route.rows[idx]['name']} "
+                                f"(Doppelklick in der Tabelle kopiert)")
+
+    def _nearest(self, mx, my):
+        best, best_d = None, self.PICK_PX ** 2
+        for i, x, z in self.pts:
+            sx, sy = self._xy(x, z)
+            d = (sx - mx) ** 2 + (sy - my) ** 2
+            if d <= best_d:
+                best, best_d = i, d
+        return best
+
+    def _hover_at(self, event):
+        if not self._drag:
+            self._set_hover(self._nearest(event.x, event.y))
+
+    def _set_hover(self, idx):
+        if idx != self._hover:
+            self._hover = idx
+            self._draw_hover()
+
+    # --- Zeichnen ---
+    def redraw(self):
+        c = self.canvas
+        if not self.winfo_ismapped():
+            return  # unsichtbarer Reiter: beim Anzeigen (<Map>) wird gezeichnet
+        w, h = c.winfo_width(), c.winfo_height()
+        if (not self.user_view and self.pts and w > 20 and h > 20
+                and (w, h) != self._fit_size):
+            self.fit()  # neue Route oder andere Fenstergroesse: neu einpassen
+            return
+        c.delete("all")
+        if not self.pts:
+            c.create_text(w / 2, h / 2, text=self.empty_text, fill=MAP_COLORS["text"],
+                          width=max(w - 40, 100), justify="center")
+            return
+        route = self.app.route
+        p = route._row_of(route.progress_name)
+        sel = route._selected_index()
+        col = MAP_COLORS
+        screen = {i: self._xy(x, z) for i, x, z in self.pts}
+
+        if self.target and 0 in screen:
+            tx, ty = self._xy(*self.target)
+            c.create_line(*screen[0], tx, ty, fill=col["target"], dash=(5, 4))
+            c.create_line(tx - 6, ty - 6, tx + 6, ty + 6, fill=col["target"], width=2)
+            c.create_line(tx - 6, ty + 6, tx + 6, ty - 6, fill=col["target"], width=2)
+            c.create_text(tx + 9, ty, text="Ziel", anchor="w", fill=col["target"])
+
+        order = [screen[i] for i, _, _ in self.pts]
+        if len(order) >= 2:
+            if p is not None and p > 0:
+                done = [screen[i] for i, _, _ in self.pts if i <= p]
+                rest = [screen[i] for i, _, _ in self.pts if i >= p]
+                if len(done) >= 2:
+                    c.create_line(*[v for xy in done for v in xy], fill=col["line_done"])
+                if len(rest) >= 2:
+                    c.create_line(*[v for xy in rest for v in xy], fill=col["line"])
+            else:
+                c.create_line(*[v for xy in order for v in xy], fill=col["line"])
+
+        for i, _, _ in self.pts:
+            sx, sy = screen[i]
+            if i == 0:
+                color, r = col["start"], 5
+            elif p is not None and i < p:
+                color, r = col["done"], 3
+            elif p is not None and i == p:
+                color, r = col["here"], 6
+            elif p is not None and i == p + 1:
+                color, r = col["next"], 5
+            else:
+                color, r = col["point"], 3
+            c.create_oval(sx - r, sy - r, sx + r, sy + r, fill=color, outline=color)
+        if sel is not None and sel in screen:
+            sx, sy = screen[sel]
+            c.create_oval(sx - 9, sy - 9, sx + 9, sy + 9, outline=col["sel"], width=2)
+
+        # Massstab unten links
+        ly = core.nice_length(110 / self.s)
+        if ly:
+            px = ly * self.s
+            c.create_line(12, h - 14, 12 + px, h - 14, fill=col["text"], width=2)
+            c.create_text(12 + px + 6, h - 14, text=f"{ly:g} ly", anchor="w", fill=col["text"])
+        self._draw_hover()
+
+    def _draw_hover(self):
+        c = self.canvas
+        c.delete("hover")
+        idx = self._hover
+        route = self.app.route
+        if idx is None or idx >= len(route.rows):
+            return
+        pos = next(((x, z) for i, x, z in self.pts if i == idx), None)
+        if pos is None:
+            return
+        sx, sy = self._xy(*pos)
+        r = route.rows[idx]
+        text = f"{idx}: {r['name']}" + (f" ({r['bodies']} Bodies)" if r["bodies"] else "")
+        w = c.winfo_width()
+        anchor = "e" if sx > w * 0.6 else "w"
+        dx = -12 if anchor == "e" else 12
+        t = c.create_text(sx + dx, sy - 12, text=text, anchor=anchor, fill=MAP_COLORS["text"],
+                          tags="hover")
+        x0, y0, x1, y1 = c.bbox(t)
+        bg = c.create_rectangle(x0 - 3, y0 - 1, x1 + 3, y1 + 1, fill="#fffbe6",
+                                outline=MAP_COLORS["frame"], tags="hover")
+        c.tag_lower(bg, t)
 
 
 # ----------------------------
@@ -1283,7 +1528,8 @@ class NavOverlay(tk.Toplevel):
 # Hauptfenster
 # ----------------------------
 class App(tk.Tk):
-    TABS = ("route", "einstellungen", "proben", "statistik", "koordinaten", "meldungen")
+    TABS = ("route", "karte", "einstellungen", "proben", "statistik", "koordinaten",
+            "meldungen")
 
     def __init__(self):
         super().__init__()
@@ -1312,11 +1558,13 @@ class App(tk.Tk):
         self.nb = ttk.Notebook(self)
         self.nb.pack(fill="both", expand=True, padx=6, pady=(6, 0))
         self.messages = MessagesPanel(self.nb, self)  # zuerst: RoutePanel meldet hierhin
+        self.map = RouteMap(self.nb, self)  # vor RoutePanel: das zeichnet beim Laden hinein
         self.route = RoutePanel(self.nb, self)
         self.onhand = OnhandPanel(self.nb, self)
         self.stats = StatsPanel(self.nb, self)
         self.nav = NavPanel(self.nb, self)
         self.nb.add(self.route, text="Route")
+        self.nb.add(self.map, text="Karte")
         self.nb.add(self.route.settings_page, text="Einstellungen")
         self.nb.add(self.onhand, text="Proben an Bord")
         self.nb.add(self.stats, text="Statistik")

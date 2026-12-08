@@ -890,6 +890,29 @@ def load_route_coords(path):
     return data
 
 
+def match_route_coords(rows, data):
+    """(x, y, z) je Routenzeile (Zuordnung ueber den Systemnamen), None ohne Koordinaten."""
+    by_name = {}
+    for s in data.get("systems", []) if data else []:
+        try:
+            by_name.setdefault(str(s["name"]).lower(),
+                               (float(s["x"]), float(s["y"]), float(s["z"])))
+        except (KeyError, TypeError, ValueError):
+            continue
+    return [by_name.get(r["name"].lower()) for r in rows]
+
+
+def nice_length(max_value):
+    """Groesste 'runde' Zahl (1, 2, 5 * 10^n) <= max_value, fuer den Kartenmassstab."""
+    if max_value <= 0:
+        return 0
+    exp = math.floor(math.log10(max_value))
+    for m in (5, 2, 1):
+        if m * 10 ** exp <= max_value:
+            return m * 10 ** exp
+    return 10 ** exp
+
+
 # ----------------------------
 # PROBEN AN BORD
 # ----------------------------

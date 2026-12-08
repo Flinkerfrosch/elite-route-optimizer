@@ -27,6 +27,7 @@ kopieren“, dann Galaxy Map → **Strg+V** → plotten → springen. Nach jedem
 Routensystem liegt das nächste Ziel automatisch in der Zwischenablage, auch nach einem
 Tankstopp daneben. Aufhören geht jederzeit, der Fortschritt bleibt gespeichert.
 
+Der Reiter „Karte“ zeigt die Route von oben mit deinem Fortschritt (Mausrad = Zoom).
 Die Reiter „Proben an Bord“ und „Statistik“ zeigen, was du dabei hast und wie es läuft.
 
 ## Punkt auf einem Planeten anfliegen
