@@ -72,7 +72,7 @@ class PlanRouteTest(unittest.TestCase):
 
     def plan(self, path=None, **kw):
         kw.setdefault("start_coords", (0, 0, 0))
-        kw.setdefault("cache", {})
+        kw.setdefault("locate", lambda _n: None)  # kein Netz
         log = Log()
         return core.plan_route(path or self.csv, log=log, **kw), log
 
@@ -158,17 +158,35 @@ class PlanRouteTest(unittest.TestCase):
         self.assertIsNone(res["route"])
         self.assertTrue(any("Nichts uebrig" in m for m in log.out))
 
-    def test_koordinaten_aus_cache_und_bekannte_fehlschlaege(self):
+    def test_csv_ohne_koordinaten(self):
         nocoord = self.dir / "nocoord.csv"
-        write_csv(nocoord, [["Testsystem Cache", "Testsystem Cache 1"],
-                            ["Testsystem Unbekannt", "Testsystem Unbekannt 1"]],
-                  header=("System Name", "Name"))
-        cache = {"Testsystem Cache": {"x": 1, "y": 2, "z": 3},
-                 "Testsystem Unbekannt": None}
-        res, log = self.plan(nocoord, min_bodies=1, cache=cache)
-        self.assertEqual(self.names(res["route"]), ["Startkoordinaten", "Testsystem Cache"])
-        self.assertEqual(res["stats"]["skipped"], ["Testsystem Unbekannt"])
-        self.assertTrue(any("UEBERSPRUNGEN" in m for m in log.err))
+        write_csv(nocoord, [["Testsystem A", "Testsystem A 1"]], header=("System Name", "Name"))
+        with self.assertRaises(core.ExobioError) as cm:
+            self.plan(nocoord, min_bodies=1)
+        self.assertIn("X, Y, Z", str(cm.exception))
+        self.assertIn("nocoord.csv", str(cm.exception))
+
+    def test_startname_ueber_spansh(self):
+        seen = []
+        res, _ = self.plan(start="Testsystem Weit", start_coords=None,
+                           locate=lambda n: seen.append(n) or {"x": 1, "y": 0, "z": 0})
+        self.assertEqual(seen, ["Testsystem Weit"])
+        self.assertEqual(self.names(res["route"])[0], "Testsystem Weit")
+        with self.assertRaises(core.ExobioError) as cm:
+            self.plan(start="Testsystem Nirgends", start_coords=None)
+        self.assertIn("Spansh nicht bekannt", str(cm.exception))
+
+    def test_spansh_system_coords(self):
+        answer = {"results": [{"name": "Testsystem Ab", "x": 9, "y": 9, "z": 9},
+                              {"name": "Testsystem A", "x": 1, "y": 2, "z": 3}]}
+        calls = []
+
+        def call(method, path, body=None, form=None):
+            calls.append(path)
+            return answer
+        self.assertEqual(core.spansh_system_coords(" testsystem a ", call=call), (1.0, 2.0, 3.0))
+        self.assertIn("q=testsystem+a", calls[0])
+        self.assertIsNone(core.spansh_system_coords("Testsystem Z", call=call))
 
     def test_resolve_target(self):
         self.assertEqual(core.resolve_target("COLONIA"),
@@ -715,7 +733,7 @@ class SpanshTest(unittest.TestCase):
         self.assertEqual(len(systems), 5)
         log = Log()
         r = core.plan_route(systems=systems, start="Testsystem Start", start_coords=(-1, 0, 0),
-                            min_bodies=2, cache={}, log=log)
+                            min_bodies=2, locate=lambda _n: None, log=log)
         route = r["route"]
         assert route is not None
         self.assertEqual([n["name"] for n in route],
@@ -908,7 +926,6 @@ class GalaxyFallbackTest(unittest.TestCase):
         log = Log()
         route = core.plot_galaxy_route("Testsystem Neu", "Testsystem Ziel", self.ship,
                                        log=log, call=fake, source_coords=(-3, 0, 0),
-                                       locate=lambda _n: self.fail("kein locate noetig"),
                                        pause=0)
         self.assertEqual([n["name"] for n in route],
                          ["Testsystem Neu", "Testsystem Start", "Testsystem N",
@@ -922,35 +939,26 @@ class GalaxyFallbackTest(unittest.TestCase):
         self.assertTrue(any("HINWEIS" in m and "Testsystem Start" in m and "3.0 ly" in m
                             for m in log.err), log.err)
 
-    def test_ziel_unbekannt_und_start_unbekannt(self):
-        fake = FakeUnknownPlotter({"Testsystem Neu", "Testsystem Fern"},
-                                  [("Testsystem Start", 0, 0, 0, 3.0),
-                                   ("Testsystem Ziel", 60, 0, 90, 5.0)])
-        route = core.plot_galaxy_route(
-            "Testsystem Neu", "Testsystem Fern", self.ship, log=Log(), call=fake,
-            locate=lambda n: {"Testsystem Neu": (-3, 0, 0),
-                              "Testsystem Fern": {"x": 60, "y": 0, "z": 95}}[n],
-            pause=0)
-        self.assertEqual([n["name"] for n in route][0], "Testsystem Neu")
-        self.assertEqual([n["name"] for n in route][-2:], ["Testsystem Ziel", "Testsystem Fern"])
-        self.assertEqual(route[-1]["body_names"], [core.NOT_IN_SPANSH])
-        self.assertEqual(route[-1]["z"], 95.0)
-
-    def test_ohne_koordinaten_bleibt_fehler(self):
+    def test_ziel_unbekannt_bleibt_fehler(self):
         fake = FakeUnknownPlotter({"Testsystem Tippfehler"}, [])
         with self.assertRaises(core.SpanshUnknownSystem) as cm:
             core.plot_galaxy_route("Testsystem Start", "Testsystem Tippfehler", self.ship,
-                                   log=Log(), call=fake, locate=lambda _n: None, pause=0)
+                                   log=Log(), call=fake, source_coords=(0, 0, 0), pause=0)
         self.assertIn("Zielsystem", str(cm.exception))
+        self.assertFalse(any(c[1].startswith("/nearest") for c in fake.calls))
+
+    def test_start_unbekannt_ohne_koordinaten(self):
+        fake = FakeUnknownPlotter({"Testsystem Neu"}, [])
+        with self.assertRaises(core.SpanshUnknownSystem) as cm:
+            core.plot_galaxy_route("Testsystem Neu", "Testsystem Ziel", self.ship,
+                                   log=Log(), call=fake, pause=0)
+        self.assertIn("Startsystem", str(cm.exception))
 
     def test_naechstes_ist_dasselbe_system(self):
         fake = FakeUnknownPlotter({"Testsystem Neu"}, [("Testsystem Neu", 0, 0, 0, 0.0)])
-        with self.assertRaises(core.SpanshUnknownSystem):
+        with self.assertRaises(core.ExobioError):
             core.plot_galaxy_route("Testsystem Neu", "Testsystem Ziel", self.ship, log=Log(),
                                    call=fake, source_coords={"x": 0, "y": 0, "z": 0}, pause=0)
-
-    def test_bekanntes_ziel_ohne_netz(self):
-        self.assertEqual(core.locate_system("  SOL "), (0.0, 0.0, 0.0))
 
 
 class RouteMapDataTest(unittest.TestCase):

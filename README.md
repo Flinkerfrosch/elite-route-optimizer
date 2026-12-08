@@ -13,7 +13,7 @@ Wegpunktliste (`route.csv`, auch für das EDMC-Plugin SpanshRouter).
 
 ## Voraussetzungen (einmalig eingerichtet)
 
-- Python 3 mit `requests` (`pip install requests`) — nur für den EDSM-Fallback nötig
+- Python 3 (keine Zusatzpakete nötig)
 - EDMC (Elite Dangerous Market Connector), Installer x64 von
   https://github.com/EDCD/EDMarketConnector/releases
 - SpanshRouter-Plugin, **norohind-Fork** (die alten Releases des Original-Repos sind
@@ -46,9 +46,8 @@ Für Korridor-Routen zu fernen Zielen ist der Export besser (online kommen nur d
 2. Suchkriterien setzen (Atmosphäre, Landbarkeit, ggf. „nicht entdeckt" für First Footfall),
    Referenzsystem = aktuelle Position
 3. **Vor dem Download die Spaltenauswahl prüfen: X, Y, Z (Koordinaten) müssen dabei sein.**
-   Ohne Koordinaten fällt das Skript auf die EDSM-API zurück — und die kennt unbesuchte
-   Systeme nicht und blockt Python-Anfragen häufig mit HTTP 403. Der Offline-Weg über
-   die CSV-Koordinaten ist der einzig zuverlässige.
+   Ohne Koordinaten bricht das Tool mit einer Meldung ab (mit „Spansh-Suche online“ kommen
+   die Koordinaten automatisch).
 4. CSV herunterladen und **unverändert** ins Projektverzeichnis legen.
    **Nicht** in Excel öffnen und neu speichern, **nicht** über die Zwischenablage in eine
    Datei einfügen — beides erzeugt kaputte, doppelt kodierte CSVs. Das Skript erkennt
@@ -92,8 +91,8 @@ python optimizer.py body1.csv --start "Prooe Flyi HO-W c3-116" --out route.csv
 - `--out route.csv` — Endung `.csv` = Format für das EDMC-Plugin.
   Endung `.txt` = nur eine Namensliste zum manuellen Kopieren (vom Plugin NICHT lesbar)
 - Optional `--min-bodies 3` — nur Systeme mit ≥ 3 Kandidaten (Standard: 2)
-- Optional `--start-coords X Y Z` — falls das Startsystem nicht in der CSV vorkommt
-  und EDSM es nicht auflösen kann (Koordinaten stehen im Spiel in der Galaxy Map)
+- Optional `--start-coords X Y Z` — falls Spansh das Startsystem nicht kennt
+  (Koordinaten stehen im Spiel in der Galaxy Map)
 - Optional `--ohne-besuchte TAGE` — Systeme auslassen, in denen du in den letzten TAGE Tagen
   warst (laut Elite-Journals, alle Commander des Rechners). Die Ausgabe meldet
   „Davon kuerzlich besucht und ausgeschlossen: N“.
@@ -175,9 +174,8 @@ fliegen willst. Nicht beides gleichzeitig nutzen, sonst kopieren beide.
 | `HINWEIS: 'route.csv' ist gesperrt` | Datei noch in Excel o. ä. offen | Route steht in `route_HHMMSS.csv` — die importieren oder Excel schließen |
 | `--start` schluckt den CSV-Namen | Argumentreihenfolge: `--start body1.csv` geschrieben | CSV ist Positionsargument, `--start` bekommt den Systemnamen |
 | `FEHLER: Keine System-Spalte gefunden` + Header als ein einziger String | CSV doppelt kodiert (Excel/Copy-Paste) | Aktuelle Skriptversion entpackt automatisch; besser: Original-Download verwenden |
-| Massenhaft `HTTP 403` | EDSM/Cloudflare blockt Python-requests | Nicht fixen — CSV mit X/Y/Z-Spalten neu exportieren, dann ist EDSM unnötig |
-| `EDSM kennt '...' nicht` | System unbesucht (First-Footfall-Ziel!) | Gleiche Lösung: Koordinaten aus Spansh-CSV |
-| `Startsystem nicht aufloesbar` | Startsystem weder in CSV noch in EDSM | `--start-coords X Y Z` aus der Galaxy Map |
+| `FEHLER: … hat keine Spalten X, Y, Z` | Export ohne Koordinaten-Spalten | In Spansh X, Y, Z mit auswählen und neu exportieren, oder „Spansh-Suche online“ |
+| `Startsystem '…' ist Spansh nicht bekannt` | Eingetipptes Startsystem frisch entdeckt oder vertippt | Start „Aktuelle Position“ oder `--start-coords X Y Z` aus der Galaxy Map |
 | Plugin zeigt unsortierte Riesenliste | Falsche Datei importiert (`body1.csv` statt `route.csv`) | `route.csv` importieren, Wegpunktanzahl kontrollieren |
 | Plugin zeigt Wegpunkt nicht an nach Import | Import im Startsystem der Route | Relog (Hauptmenü und zurück) bei laufendem EDMC |
 | Plugin lädt gar nicht | `load.py` liegt in verschachteltem Unterordner | Dateien direkt in den `SpanshRouter`-Ordner |
@@ -199,7 +197,7 @@ fliegen willst. Nicht beides gleichzeitig nutzen, sonst kopieren beide.
 | `route_HHMMSS.csv` | Ausweichdatei, wenn `route.csv` gesperrt ist |
 | `route.txt` | Namensliste für manuelles Kopieren (optional) |
 | `route_coords.json` (bzw. `<Routendatei>_coords.json`) | Koordinaten der Route für die Kartenansicht; nicht ins Plugin laden |
-| `edsm_cache.json` | Cache für EDSM-Abfragen; kann gelöscht werden, wird neu aufgebaut |
+| `edsm_cache.json` | Überbleibsel älterer Versionen (EDSM wird nicht mehr genutzt); kann gelöscht werden |
 | `onhand.py` | Proben dabei im Terminal (in der Oberfläche: Reiter „Proben an Bord“) |
 | `stats.py` | Session-Statistik im Terminal (in der Oberfläche: Reiter „Statistik“) |
 
@@ -244,8 +242,8 @@ das dauert Sekunden bis Minuten; der Fortschritt steht im Reiter „Meldungen“
 
 Kennt Spansh das Startsystem nicht (z. B. gerade erst entdeckt), plottet das Tool ab dem
 nächstgelegenen System, das Spansh kennt (ohne Filter, über die Koordinaten aus dem Journal), und
-setzt dein System als Zeile 0 davor (Hinweis „nicht bei Spansh“). Beim Ziel genauso, wenn dessen
-Koordinaten bekannt sind (bekannte Ziele oder EDSM); bei einem Tippfehler bleibt es beim Fehler.
+setzt dein System als Zeile 0 davor (Hinweis „nicht bei Spansh“). Ein unbekanntes Ziel ist
+dagegen ein Fehler (meist ein Tippfehler).
 
 Die Route landet in `route_plotter.csv` (eigene Datei, die Exo-`route.csv` bleibt erhalten) und
 erscheint im Reiter Route; die Spalte „Hinweis“ zeigt Neutronenstern, FSD-Injektion und

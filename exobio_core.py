@@ -5,8 +5,7 @@ Gemeinsame Logik fuer die Exobiologie-Tools (optimizer.py, onhand.py, stats.py, 
 Regeln:
 - Kein print, kein sys.exit. Fehler als ExobioError, Meldungen ueber einen log-Callback
   log(msg, err=False). Ohne Callback gehen Meldungen nach stdout bzw. stderr.
-- Nur stdlib (+ optional requests fuer den EDSM-Fallback), kompatibel zu Python 3.13
-  (die Version, die EDMC mitbringt).
+- Nur stdlib, kompatibel zu Python 3.13 (die Version, die EDMC mitbringt).
 """
 
 import csv
@@ -22,11 +21,6 @@ import urllib.request
 from collections import Counter, defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-
-try:
-    import requests
-except ImportError:
-    requests = None  # nur noetig, wenn CSV keine Koordinaten hat
 
 
 class ExobioError(Exception):
@@ -213,10 +207,6 @@ def visited_systems(base=None, days=7, now=None):
 # ----------------------------
 # ROUTE: CSV
 # ----------------------------
-# Neben den Skripten, damit CLI und GUI denselben Cache nutzen, egal von wo gestartet
-CACHE_FILE = str(Path(__file__).resolve().parent / "edsm_cache.json")
-CACHE_SAVE_INTERVAL = 25
-
 # Moegliche Header-Varianten in Spansh-Exporten
 SYSTEM_COLS = ["System Name", "System", "system", "system_name"]
 BODY_COLS = ["Body Name", "Body", "Name", "body_name"]
@@ -277,9 +267,11 @@ def load_spansh(path, log=default_log):
     ycol = pick_col(fields, COORD_COLS["y"])
     zcol = pick_col(fields, COORD_COLS["z"])
     has_coords = all((xcol, ycol, zcol))
+    if not has_coords:
+        raise ExobioError(f"{Path(path).name} hat keine Spalten X, Y, Z. In Spansh beim Export "
+                          f"die Koordinaten mit auswaehlen oder die Spansh-Suche online nutzen.")
 
-    log(f"System-Spalte: '{sys_col}' | Body-Spalte: '{body_col}' | "
-        f"Koordinaten in CSV: {'ja' if has_coords else 'nein -> EDSM-Fallback'}")
+    log(f"System-Spalte: '{sys_col}' | Body-Spalte: '{body_col}' | Koordinaten in CSV: ja")
 
     for row in reader:
         name = (row.get(sys_col) or "").strip()
@@ -342,53 +334,6 @@ def find_spansh_csv():
     if not candidates:
         return None, skipped
     return max(candidates, key=lambda p: p.stat().st_mtime), skipped
-
-
-# ----------------------------
-# ROUTE: EDSM-Fallback
-# ----------------------------
-def load_cache():
-    if os.path.exists(CACHE_FILE):
-        with open(CACHE_FILE, "r") as f:
-            return json.load(f)
-    return {}
-
-
-def save_cache(cache):
-    with open(CACHE_FILE, "w") as f:
-        json.dump(cache, f, indent=2)
-
-
-def fetch_coords_edsm(name, cache, log=default_log):
-    """None-Eintraege im Cache = bekannter Fehlschlag, wird nicht erneut abgefragt."""
-    if name in cache:
-        return cache[name]
-
-    if requests is None:
-        raise ExobioError("'requests' nicht installiert, aber CSV hat keine Koordinaten.")
-
-    url = ("https://www.edsm.net/api-v1/systems"
-           f"?systemName={urllib.parse.quote(name)}&showCoordinates=1")
-    try:
-        r = requests.get(url, timeout=10)
-        if r.status_code == 429:
-            log(f"RATE LIMIT (429) bei '{name}' - warte 30s", err=True)
-            time.sleep(30)
-            return fetch_coords_edsm(name, cache, log)
-        if r.status_code != 200:
-            log(f"HTTP {r.status_code} bei '{name}'", err=True)
-            cache[name] = None
-            return None
-        data = r.json()
-        coords = data[0].get("coords") if isinstance(data, list) and data else None
-        if coords is None:
-            log(f"EDSM kennt '{name}' nicht (vermutlich unbesucht)", err=True)
-        cache[name] = coords
-        time.sleep(0.2)
-        return coords
-    except Exception as e:
-        log(f"FEHLER bei '{name}': {type(e).__name__}: {e}", err=True)
-        return None  # transiente Fehler nicht cachen
 
 
 # ----------------------------
@@ -947,70 +892,52 @@ def spansh_nearest_system(coords, call=spansh_call):
                           "(Format geaendert?).") from None
 
 
-def locate_system(name, cache=None, log=default_log):
-    """Koordinaten eines Systems: bekannte Ziele, sonst EDSM (mit Cache). None = unbekannt."""
-    key = name.strip().lower()
-    if key in KNOWN_TARGETS:
-        return KNOWN_TARGETS[key]
-    if requests is None:
-        return None
-    own = cache is None
-    if own:
-        cache = load_cache()
-    coords = fetch_coords_edsm(name.strip(), cache, log)
-    if own:
-        save_cache(cache)
-    return _xyz(coords) if coords else None
+def spansh_system_coords(name, call=spansh_call):
+    """Koordinaten (x, y, z) eines Systems laut Spansh (exakter Name), sonst None."""
+    data = call("GET", "/search/systems?" + urllib.parse.urlencode({"q": name.strip()}))
+    for s in data.get("results") or []:
+        if isinstance(s, dict) and str(s.get("name", "")).lower() == name.strip().lower():
+            try:
+                return _xyz(s)
+            except (KeyError, TypeError, ValueError):
+                return None
+    return None
 
 
 def plot_galaxy_route(source, destination, ship, options=None, log=default_log,
-                      call=spansh_call, source_coords=None, locate=None, **wait):
-    """spansh_galaxy_route mit Ausweichen: Kennt Spansh Start oder Ziel nicht (neu entdeckt),
-    wird ab/bis zum naechstgelegenen bekannten System geplottet und das echte System als
-    eigene Zeile davor/dahinter gesetzt (Hinweis NOT_IN_SPANSH).
+                      call=spansh_call, source_coords=None, **wait):
+    """spansh_galaxy_route mit Ausweichen beim Start: Kennt Spansh das Startsystem nicht
+    (gerade erst entdeckt), wird ab dem naechstgelegenen bekannten System geplottet
+    (Koordinaten aus dem Journal, Spansh /nearest ohne Filter) und das echte Startsystem
+    als Zeile davor gesetzt (Hinweis NOT_IN_SPANSH). Ein unbekanntes Ziel bleibt ein Fehler.
 
-    source_coords: Koordinaten des Starts (aus dem Journal), sonst ueber locate(name)
-    locate:        name -> (x, y, z) oder None; Standard locate_system (bekannte Ziele, EDSM)
+    source_coords: Koordinaten des Starts (aus dem Journal); ohne kein Ausweichen
     wait:          pause / timeout_s / clock fuer spansh_galaxy_route"""
-    find = locate or (lambda name: locate_system(name, log=log))
-    names = {"source": source, "destination": destination}
-    real: dict[str, dict | None] = {"source": None, "destination": None}  # echte Endpunkte, Spansh unbekannt
-    while True:
-        try:
-            route = spansh_galaxy_route(names["source"], names["destination"], ship, options,
-                                        log=log, call=call, **wait)
-            break
-        except SpanshUnknownSystem as e:
-            which = e.which
-            if real[which] is not None:  # schon ausgewichen, trotzdem unbekannt
-                raise
-            name = names[which]
-            coords = source_coords if which == "source" and source_coords else find(name)
-            if not coords:  # z. B. Tippfehler: dann passt die Meldung von Spansh
-                raise
-            near = spansh_nearest_system(coords, call=call)
-            if near["name"].strip().lower() == name.strip().lower():
-                raise
-            x, y, z = _xyz(coords)
-            real[which] = {"name": name, "bodies": 0, "x": x, "y": y, "z": z,
-                           "body_names": [NOT_IN_SPANSH]}
-            names[which] = near["name"]
-            what, way = (("Startsystem", "beginnt") if which == "source"
-                         else ("Zielsystem", "endet"))
-            log(f"HINWEIS: {what} {name} ist Spansh nicht bekannt. Die Route {way} beim "
-                f"naechsten bekannten System {near['name']} ({near['distance']:.1f} ly "
-                f"entfernt).", err=True)
-    if real["source"]:
-        route.insert(0, real["source"])
-    if real["destination"]:
-        route.append(real["destination"])
+    try:
+        return spansh_galaxy_route(source, destination, ship, options, log=log, call=call,
+                                   **wait)
+    except SpanshUnknownSystem as e:
+        if e.which != "source" or not source_coords:
+            raise
+    near = spansh_nearest_system(source_coords, call=call)
+    if near["name"].strip().lower() == source.strip().lower():
+        raise ExobioError(f"Spansh kennt {source} in der Umgebungssuche, plottet aber nicht "
+                          f"dorthin. Ein System weiterspringen und erneut berechnen.")
+    log(f"HINWEIS: Startsystem {source} ist Spansh nicht bekannt. Die Route beginnt beim "
+        f"naechsten bekannten System {near['name']} ({near['distance']:.1f} ly entfernt).",
+        err=True)
+    route = spansh_galaxy_route(near["name"], destination, ship, options, log=log, call=call,
+                                **wait)
+    x, y, z = _xyz(source_coords)
+    route.insert(0, {"name": source, "bodies": 0, "x": x, "y": y, "z": z,
+                     "body_names": [NOT_IN_SPANSH]})
     return route
 
 
 def plan_route(csv_path=None, start=None, start_coords=None, auto_start=None, min_bodies=2,
-               target=None, korridor=None, exclude_visited=None, cache=None,
+               target=None, korridor=None, exclude_visited=None, locate=None,
                log=default_log, systems=None):
-    """Liest den Export, filtert, holt fehlende Koordinaten und berechnet die Route.
+    """Liest den Export, filtert und berechnet die Route.
 
     csv_path:        Spansh-Export; alternativ systems (spansh_systems() der Online-Suche)
     start:           Name des Startsystems (bei auto_start dessen Name)
@@ -1019,11 +946,11 @@ def plan_route(csv_path=None, start=None, start_coords=None, auto_start=None, mi
     target:          {x,y,z} fuer den Korridor-Modus (resolve_target), sonst None
     exclude_visited: Menge kleingeschriebener Systemnamen (visited_systems), die nicht
                      angeflogen werden sollen; das Startsystem bleibt davon unberuehrt
-    cache:           EDSM-Cache-dict; None = edsm_cache.json laden und speichern
+    locate:          name -> (x, y, z) oder None fuer ein Startsystem, das nicht in der Liste
+                     steht; Standard spansh_system_coords (Tests: ohne Netz)
 
     Rueckgabe: dict mit "route" (Knotenliste, Index 0 = Start; None, wenn nichts uebrig
     bleibt) und "stats". Fortschrittsmeldungen gehen an log."""
-    persist = cache is None
     stats = {}
     result = {"route": None, "stats": stats}
 
@@ -1053,19 +980,11 @@ def plan_route(csv_path=None, start=None, start_coords=None, auto_start=None, mi
         log("Nichts uebrig nach Filter. --min-bodies senken oder Suche in Spansh anpassen.")
         return result
 
-    # Koordinaten sicherstellen (CSV bevorzugt, EDSM nur fuer Luecken + Startsystem)
-    if persist:
-        cache = load_cache()
-    dirty = 0
+    # Koordinaten kommen aus der CSV bzw. der Spansh-Suche; Zeilen ohne Werte fallen raus
     nodes = []
     skipped = []
     for name, e in filtered.items():
         coords = e["coords"]
-        if coords is None:
-            coords = fetch_coords_edsm(name, cache, log)
-            dirty += 1
-            if persist and dirty % CACHE_SAVE_INTERVAL == 0:
-                save_cache(cache)
         if coords is None:
             log(f"UEBERSPRUNGEN (keine Koordinaten): {name}", err=True)
             skipped.append(name)
@@ -1088,16 +1007,12 @@ def plan_route(csv_path=None, start=None, start_coords=None, auto_start=None, mi
     if start_node is None and auto_start is not None:
         start_node = auto_start
     if start_node is None:
-        c = fetch_coords_edsm(start_name, cache, log)
+        c = (locate or spansh_system_coords)(start_name)
         if c is None:
-            if persist:
-                save_cache(cache)
-            raise ExobioError(f"Startsystem '{start_name}' nicht aufloesbar. "
+            raise ExobioError(f"Startsystem '{start_name}' ist Spansh nicht bekannt. "
                               f"Alternative: --start-coords X Y Z (Werte aus der Galaxy Map).")
-        start_node = {"name": start_name, "bodies": 0, **c}
-
-    if persist:
-        save_cache(cache)
+        x, y, z = _xyz(c)
+        start_node = {"name": start_name, "bodies": 0, "x": x, "y": y, "z": z}
 
     if len(nodes) < 1:
         log("Keine Zielsysteme mit Koordinaten.")

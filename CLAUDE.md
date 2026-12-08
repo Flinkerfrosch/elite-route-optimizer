@@ -5,7 +5,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Projekt
 
 Werkzeuge für Exobiologie in Elite Dangerous (Windows, Python 3). Kein Paket, kein Build,
-kein Linter. Einzige optionale Abhängigkeit: `requests` (nur für den EDSM-Fallback).
+kein Linter, keine Abhängigkeiten außer der Standardbibliothek (EDSM wird nicht genutzt: Cloudflare
+blockt die API, Koordinaten kommen aus Spansh und dem Journal).
 Hauptweg ist die tkinter-Oberfläche `gui.py`.
 
 - `exobio_core.py`: die gesamte Logik (Route, Proben, Statistik, Journal-Lesen)
@@ -58,7 +59,7 @@ Hauptweg ist die tkinter-Oberfläche `gui.py`.
 - Neue Logik gehört nach `exobio_core.py`: kein `print`, kein `sys.exit`. Fehler als
   `ExobioError` (Oberfläche zeigt `FEHLER: <Text>`), Meldungen über den Callback `log(msg, err=False)`.
   Skripte und GUI kümmern sich nur um Ein-/Ausgabe.
-- `exobio_core.py` nur stdlib (+ optional `requests`) und kompatibel zu **Python 3.13**
+- `exobio_core.py` nur stdlib und kompatibel zu **Python 3.13**
   (die Version, die EDMC mitbringt: `python313.dll` in der EDMC-Installation), damit die Logik
   später auch in EDMC laufen kann. `pyrightconfig.json` prüft gegen 3.13; lokal läuft evtl. ein neueres Python.
 - Tests nur mit erfundenen Daten (temporäre Ordner, CMDR `TESTCMDR`, Systeme `Testsystem …`),
@@ -117,11 +118,13 @@ liefert eine gespeicherte Suche. `count` ist bei 10.000 gekappt. Treffer haben i
   (Neutronenstern, FSD-Injektion, tanken), `bodies` = 0. Standard `GALAXY_OPTIONS` = Einstellungen
   des Nutzers auf der Website (Supercharge, jede Scoop-Gelegenheit, Algorithmus `optimistic`;
   Liste `GALAXY_ALGORITHMS`).
-- Ausweichen: `plot_galaxy_route(..., source_coords, locate)` fängt `SpanshUnknownSystem`
-  (`which` = source/destination, aus `_spansh_error`), sucht per `GET /api/nearest?x=&y=&z=`
-  (`spansh_nearest_system`, ohne Filter) das nächste bekannte System, plottet neu und setzt das
-  echte System davor/dahinter (`NOT_IN_SPANSH`). Koordinaten: Start aus dem Journal, sonst
-  `locate_system` (bekannte Ziele, EDSM). EDSM blockt die API derzeit mit HTTP 403.
+- Ausweichen nur beim Start (ein unbekanntes Ziel ist immer ein Tippfehler):
+  `plot_galaxy_route(..., source_coords)` fängt `SpanshUnknownSystem` mit `which == "source"`
+  (aus `_spansh_error`), sucht mit den Journal-Koordinaten per `GET /api/nearest?x=&y=&z=`
+  (`spansh_nearest_system`, ohne Filter) das nächste bekannte System, plottet ab dort und setzt
+  das echte System als Zeile 0 davor (`NOT_IN_SPANSH`).
+- `spansh_system_coords(name)`: `GET /api/search/systems?q=` (unscharfe Suche, exakter Name
+  wird herausgesucht) → Koordinaten oder None.
 - GUI: `RoutePanel.v_kind` „exo“/„plotter“ blendet `_exo_rows`/`_plot_rows` um; Ergebnis nach
   `APP_DIR/PLOTTER_FILE` (`route_plotter.csv`) + Koordinatendatei, `route_file` merkt die zuletzt
   gezeigte Route. Spalte „Body-Namen“ heißt bei der Plotter-Datei „Hinweis“.
@@ -131,8 +134,8 @@ liefert eine gespeicherte Suche. `count` ist bei 10.000 gekappt. Treffer haben i
 
 `optimizer.py` erledigt Schritt 1 und die Ausgabe (`print_route`, `save_route`);
 Schritte 2–5 stecken in `plan_route()`, das `{"route": [...] oder None, "stats": {...}}` liefert.
-`plan_route(cache=...)` nimmt einen Cache-dict entgegen (Tests ohne Datei/EDSM); ohne
-wird `edsm_cache.json` geladen und gespeichert.
+`plan_route(locate=...)` löst einen eingetippten Startnamen auf, der nicht in der Liste steht
+(Standard `spansh_system_coords`; Tests übergeben `lambda _n: None`, kein Netz).
 1. CSV finden (`find_spansh_csv`: neueste `*.csv`, deren Header laut `is_body_search_header`
    eine System- UND eine Body-Spalte hat; andere Spansh-Exporte wie der Routenplaner werden
    übersprungen und gezählt; Dateien `route*` werden ignoriert, damit eigene Ausgaben nie als
@@ -145,9 +148,8 @@ wird `edsm_cache.json` geladen und gespeichert.
    (`--ohne-besuchte TAGE` → `visited_systems()`: Systemnamen kleingeschrieben aus
    FSDJump/Location/CarrierJump im Zeitfenster; das Startsystem wird nie ausgeschlossen).
    Meldung nur, wenn die Option gesetzt ist.
-4. Koordinaten: CSV bevorzugt; EDSM nur für Lücken. `edsm_cache.json` (immer im Projektordner,
-   `CACHE_FILE` über `__file__`) speichert auch
-   Fehlschläge als `null` (werden nicht erneut abgefragt); transiente Fehler werden nicht gecacht.
+4. Koordinaten nur aus der CSV bzw. der Spansh-Suche. CSV ohne X/Y/Z-Spalten → `ExobioError`
+   (in `load_spansh`); einzelne Zeilen ohne Werte werden übersprungen (`stats["skipped"]`).
 5. Routing: Standard = `nearest_neighbor` + `two_opt` (Index 0 = Start bleibt fix, offener Pfad).
    Korridor-Modus (`--ziel`/`--ziel-coords`, optional `--korridor`) = `corridor_order`
    (Projektion auf die Linie Start→Ziel, Sortierung nach Fortschritt `t`) + `two_opt`.

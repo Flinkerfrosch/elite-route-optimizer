@@ -3,8 +3,7 @@
 Exobiology route optimizer for Spansh body search exports.
 
 - Aggregiert Bodies pro System und filtert Systeme mit >= --min-bodies Kandidaten
-- Nutzt X/Y/Z-Spalten aus der CSV, falls vorhanden (kein EDSM noetig)
-- EDSM nur als Fallback, mit echter Fehlerausgabe und Caching auch von Fehlschlaegen
+- Braucht X/Y/Z-Spalten in der CSV (oder --spansh: Koordinaten kommen direkt von Spansh)
 - Route: Nearest Neighbor ab definiertem Startsystem + 2-opt Verbesserung
 
 Die Logik steckt in exobio_core.py; diese Datei ist nur die Kommandozeile.
@@ -119,7 +118,7 @@ def main():
                                     "den Elite-Journal-Dateien lesen)")
     ap.add_argument("--start-coords", nargs=3, type=float, metavar=("X", "Y", "Z"),
                     help="Startkoordinaten direkt angeben (aus der Galaxy Map), "
-                         "umgeht EDSM komplett")
+                         "falls Spansh das Startsystem nicht kennt")
     ap.add_argument("--min-bodies", type=int, default=2,
                     help="Minimale Anzahl Kandidaten-Bodies pro System (default 2)")
     ap.add_argument("--out", metavar="DATEI", default="route.csv",
