@@ -485,12 +485,15 @@ SPANSH_ERRORS = {
                                       "Ein System weiterspringen oder einen Start eingeben.",
     "could not find finishing system": "Zielsystem ist Spansh nicht bekannt (Schreibweise "
                                        "pruefen).",
+    "could not find destination system": "Zielsystem ist Spansh nicht bekannt (Schreibweise "
+                                         "pruefen).",
 }
 
 
 # Fehlertexte, bei denen Spansh ein System nicht kennt -> welches Ende der Route
 SPANSH_UNKNOWN = {"could not find starting system": "source",
-                  "could not find finishing system": "destination"}
+                  "could not find finishing system": "destination",
+                  "could not find destination system": "destination"}
 
 
 class SpanshUnknownSystem(ExobioError):
@@ -528,7 +531,7 @@ def spansh_call(method, path, body=None, form=None):
     headers = {"User-Agent": SPANSH_USER_AGENT, "Accept": "application/json"}
     data = None
     if form is not None:
-        data = urllib.parse.urlencode(form).encode("utf-8")
+        data = urllib.parse.urlencode(form, doseq=True).encode("utf-8")  # Listen: Feld mehrfach
         headers["Content-Type"] = "application/x-www-form-urlencoded"
     elif body is not None:
         data = json.dumps(body).encode("utf-8")
@@ -716,7 +719,8 @@ FSD_DATA = _fsd_table()
 # Standard wie vom Nutzer auf der Website genutzt (Supercharge, jede Scoop-Gelegenheit, Optimistic)
 GALAXY_OPTIONS = {"use_supercharge": True, "refuel_every_scoopable": True,
                   "use_injections": False, "use_injections_when_required": False,
-                  "exclude_secondary": False, "algorithm": "optimistic"}
+                  "exclude_secondary": False, "algorithm": "optimistic",
+                  "is_supercharged": False}
 # Routing-Algorithmen des Plotters: Wert fuer Spansh -> Name auf der Website
 GALAXY_ALGORITHMS = {"beam": "Beam", "fuel": "Fuel", "fuel_jumps": "Fuel Jumps",
                      "guided": "Guided", "optimistic": "Optimistic",
@@ -792,6 +796,58 @@ def max_jump_range(ship):
     return ship["optimal_mass"] / mass * reach + ship["range_boost"]
 
 
+def _spansh_job(path, form, log, call, pause, timeout_s, clock):
+    """Routen-Auftrag an Spansh (Formular-POST -> Job) und Ergebnis abholen, bis fertig.
+    Rueckgabe: Antwort von /results/<job> mit status 'ok'."""
+    data = call("POST", path, form=form)
+    job = data.get("job")
+    if not job:
+        raise ExobioError(f"Spansh: Routen-Auftrag abgelehnt ({data.get('error') or data}).")
+    started, next_log = clock(), 10
+    while True:
+        if pause:
+            time.sleep(pause)
+        data = call("GET", f"/results/{job}")
+        status = data.get("status")
+        if status == "ok":
+            return data
+        if status == "error":
+            err = str(data.get("error") or "unbekannter Fehler")
+            raise _spansh_error(err, "Spansh konnte keine Route berechnen: ")
+        if status != "queued":
+            raise ExobioError(f"Spansh: unerwarteter Status '{status}' (Format geaendert?).")
+        waited = clock() - started
+        if waited > timeout_s:
+            raise ExobioError(f"Spansh rechnet laenger als {timeout_s // 60} min. "
+                              f"Spaeter erneut versuchen.")
+        if waited >= next_log:
+            log(f"Spansh rechnet noch ... ({waited:.0f} s)")
+            next_log += 10
+
+
+def supercharged_after(ev, charged):
+    """Aufgeladen-Zustand nach einem Journal-Event: JetConeBoost (Strahl eines Neutronensterns
+    oder Weissen Zwergs) laedt auf, der naechste Hyperraumsprung verbraucht die Ladung."""
+    name = ev.get("event")
+    if name == "JetConeBoost":
+        return True
+    if name in ("FSDJump", "Died", "Resurrect"):
+        return False
+    return charged
+
+
+def is_supercharged(base=None):
+    """Ist das Schiff gerade aufgeladen? Nur das neueste Journal (neue Sitzung = nicht
+    aufgeladen, bis wieder ein JetConeBoost kommt)."""
+    base = Path(base) if base else journal_dir()
+    files = journal_files(base)
+    charged = False
+    if files:
+        for ev in read_file_events(files[-1]):
+            charged = supercharged_after(ev, charged)
+    return charged
+
+
 def spansh_galaxy_route(source, destination, ship, options=None, log=default_log,
                         call=spansh_call, pause=GALAXY_POLL_S, timeout_s=GALAXY_TIMEOUT_S,
                         clock=time.monotonic):
@@ -801,7 +857,8 @@ def spansh_galaxy_route(source, destination, ship, options=None, log=default_log
     if opts["algorithm"] not in GALAXY_ALGORITHMS:
         raise ExobioError(f"Galaxy Plotter: unbekannter Algorithmus '{opts['algorithm']}'.")
     form = {
-        "source": source, "destination": destination, "is_supercharged": 0,
+        "source": source, "destination": destination,
+        "is_supercharged": int(bool(opts["is_supercharged"])),
         "use_supercharge": int(bool(opts["use_supercharge"])),
         "use_injections": int(bool(opts["use_injections"])),
         "use_injections_when_required": int(bool(opts["use_injections_when_required"])),
@@ -815,31 +872,10 @@ def spansh_galaxy_route(source, destination, ship, options=None, log=default_log
         "supercharge_multiplier": ship["supercharge_multiplier"],
         "injection_multiplier": ship["injection_multiplier"],
     }
+    if opts["is_supercharged"]:
+        log("Schiff ist bereits aufgeladen (Neutronenstern): erster Sprung mit Supercharge.")
     log(f"Galaxy Plotter: {source} -> {destination}")
-    data = call("POST", "/generic/route", form=form)
-    job = data.get("job")
-    if not job:
-        raise ExobioError(f"Spansh: Plotter-Auftrag abgelehnt ({data.get('error') or data}).")
-    started, next_log = clock(), 10
-    while True:
-        if pause:
-            time.sleep(pause)
-        data = call("GET", f"/results/{job}")
-        status = data.get("status")
-        if status == "ok":
-            break
-        if status == "error":
-            err = str(data.get("error") or "unbekannter Fehler")
-            raise _spansh_error(err, "Spansh konnte keine Route berechnen: ")
-        if status != "queued":
-            raise ExobioError(f"Spansh: unerwarteter Status '{status}' (Format geaendert?).")
-        waited = clock() - started
-        if waited > timeout_s:
-            raise ExobioError(f"Spansh rechnet laenger als {timeout_s // 60} min. "
-                              f"Spaeter erneut versuchen.")
-        if waited >= next_log:
-            log(f"Spansh rechnet noch ... ({waited:.0f} s)")
-            next_log += 10
+    data = _spansh_job("/generic/route", form, log, call, pause, timeout_s, clock)
     jumps = (data.get("result") or {}).get("jumps")
     if not isinstance(jumps, list) or not jumps:
         raise ExobioError("Spansh: Route ohne Spruenge (Format geaendert?).")
@@ -1023,6 +1059,215 @@ def plot_galaxy_route(source, destination, ship, options=None, log=default_log,
     if real["destination"]:
         route.append(real["destination"])
     return route
+
+
+# --- Carrier-Route (Spansh Fleet Carrier Router) ---
+# Gesamtplatz und Leermasse je Carrier-Art wie auf der Spansh-Website
+CARRIER_TYPES = {
+    "fleet": {"label": "Fleet Carrier", "journal": "FleetCarrier",
+              "capacity": 25000, "mass": 25000},
+    "squadron": {"label": "Squadron Carrier", "journal": "SquadronCarrier",
+                 "capacity": 60000, "mass": 15000},
+}
+CARRIER_TANK = 1000  # Tritium im Tank, hoechstens
+CARRIER_FILE = "route_carrier.csv"
+CARRIER_EVENTS = ("CarrierStats", "CarrierLocation", "CarrierJump", "CarrierJumpRequest",
+                   "CarrierJumpCancelled", "CarrierDepositFuel")
+
+
+def _carrier_kind_of(ev):
+    """Carrier-Art eines Events; aeltere Journals kennen nur den Fleet Carrier."""
+    return ev.get("CarrierType") or "FleetCarrier"
+
+
+def carrier_from_journal(kind="fleet", base=None, now=None):
+    """Stand des eigenen Carriers aus den Journals. Rueckgabe dict (fehlende Werte None):
+    system      Standort: CarrierLocation (beim Spielstart), CarrierJump (an Bord) oder ein
+                angemeldeter Sprung, dessen Abflugzeit vorbei ist
+    pending     angemeldeter Sprung, der noch nicht los ist (Zielname)
+    fuel, used  Tritium im Tank und belegter Platz (t) aus CarrierStats (beim Oeffnen der
+                Carrier-Verwaltung) bzw. CarrierDepositFuel
+    stats_time  Zeitstempel dieser Werte (aeltere Werte stimmen nach Spruengen nicht mehr)"""
+    if kind not in CARRIER_TYPES:
+        raise ExobioError(f"Unbekannte Carrier-Art '{kind}'.")
+    want = CARRIER_TYPES[kind]["journal"]
+    base = Path(base) if base else journal_dir()
+    now = now or datetime.now(timezone.utc)
+    events = []  # neueste Datei zuerst gesammelt, danach chronologisch verarbeitet
+
+    def newest_id():
+        for ev in reversed(events):
+            if (ev.get("event") in ("CarrierStats", "CarrierLocation", "CarrierJumpRequest")
+                    and _carrier_kind_of(ev) == want and ev.get("CarrierID") is not None):
+                return ev["CarrierID"]
+        return None
+
+    def complete():
+        """Genug gelesen: Werte und Standort des eigenen Carriers gefunden."""
+        cid = newest_id()
+        return cid is not None and any(
+            e.get("event") == "CarrierStats" and e.get("CarrierID") == cid
+            for e in events) and any(
+            (e.get("event") == "CarrierLocation" and e.get("CarrierID") == cid)
+            or (e.get("event") == "CarrierJump" and e.get("MarketID") == cid) for e in events)
+
+    for path in reversed(journal_files(base)):
+        chunk = []
+        try:
+            with open(path, encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    if '"Carrier' not in line:  # schnell: nur Carrier-Events parsen
+                        continue
+                    try:
+                        ev = json.loads(line)
+                    except ValueError:
+                        continue
+                    if ev.get("event") in CARRIER_EVENTS:
+                        chunk.append(ev)
+        except OSError:
+            continue
+        events[:0] = chunk
+        if complete():
+            break
+    cid = newest_id()
+    info = {"system": None, "pending": None, "fuel": None, "used": None, "stats_time": None}
+    if cid is None:
+        return info
+    pending = None
+    for ev in events:
+        name = ev.get("event")
+        if name == "CarrierJump":
+            if ev.get("MarketID") == cid and ev.get("StarSystem"):
+                info["system"], pending = str(ev["StarSystem"]), None
+            continue
+        if ev.get("CarrierID") != cid:
+            continue
+        if name == "CarrierLocation" and ev.get("StarSystem"):
+            info["system"], pending = str(ev["StarSystem"]), None
+        elif name == "CarrierJumpRequest" and ev.get("SystemName"):
+            try:
+                departure = parse_ts(str(ev.get("DepartureTime", "")))
+            except ValueError:
+                departure = None
+            pending = (str(ev["SystemName"]), departure)
+        elif name == "CarrierJumpCancelled":
+            pending = None
+        elif name == "CarrierStats":
+            try:
+                space = ev["SpaceUsage"]
+                info["used"] = int(space["TotalCapacity"]) - int(space["FreeSpace"])
+                info["fuel"] = int(ev["FuelLevel"])
+                info["stats_time"] = ev.get("timestamp")
+            except (KeyError, TypeError, ValueError):
+                pass
+        elif name == "CarrierDepositFuel":
+            try:
+                info["fuel"], info["stats_time"] = int(ev["Total"]), ev.get("timestamp")
+            except (KeyError, TypeError, ValueError):
+                pass
+    if pending:
+        target, departure = pending
+        if departure is not None and departure <= now:
+            info["system"] = target  # Sprung ist erfolgt (man war nicht an Bord)
+        else:
+            info["pending"] = target
+    return info
+
+
+def spansh_carrier_route(source, destinations, carrier, log=default_log, call=spansh_call,
+                         pause=GALAXY_POLL_S, timeout_s=GALAXY_TIMEOUT_S, clock=time.monotonic):
+    """Carrier-Route per Spansh Fleet Carrier Router.
+    destinations: Liste der Ziele (werden der Reihe nach angeflogen)
+    carrier:      {"kind": "fleet"/"squadron", "used": belegter Platz t,
+                   "fuel": Tritium im Tank (None = Bedarf berechnen lassen),
+                   "market": Tritium im Markt/Laderaum}
+    Rueckgabe: Knoten wie bei plan_route, body_names = Hinweise (Tank, nachfuellen)."""
+    kind = carrier.get("kind") or "fleet"
+    if kind not in CARRIER_TYPES:
+        raise ExobioError(f"Unbekannte Carrier-Art '{kind}'.")
+    ctype = CARRIER_TYPES[kind]
+    destinations = [d.strip() for d in destinations if d and d.strip()]
+    if not destinations:
+        raise ExobioError("Carrier-Route: bitte ein Ziel eingeben.")
+    used = int(carrier.get("used") or 0)
+    if not 0 <= used <= ctype["capacity"]:
+        raise ExobioError(f"Belegter Platz: 0 bis {ctype['capacity']} t.")
+    form = {"source": source, "destinations": destinations, "capacity": ctype["capacity"],
+            "mass": ctype["mass"], "capacity_used": used}
+    fuel = carrier.get("fuel")
+    if fuel is None:
+        form["calculate_starting_fuel"] = 1
+    else:
+        if not 0 <= int(fuel) <= CARRIER_TANK:
+            raise ExobioError(f"Tritium im Tank: 0 bis {CARRIER_TANK} t.")
+        form.update(calculate_starting_fuel=0, fuel_loaded=int(fuel),
+                    tritium_stored=max(int(carrier.get("market") or 0), 0))
+    log(f"Carrier-Route ({ctype['label']}, {used} t belegt): {source} -> "
+        + " -> ".join(destinations))
+    data = _spansh_job("/fleetcarrier/route", form, log, call, pause, timeout_s, clock)
+    jumps = (data.get("result") or {}).get("jumps")
+    if not isinstance(jumps, list) or not jumps:
+        raise ExobioError("Spansh: Carrier-Route ohne Spruenge (Format geaendert?).")
+    route, burns = [], []
+    for i, j in enumerate(jumps):
+        try:
+            node = {"name": str(j["name"]), "bodies": 0, "x": float(j["x"]),
+                    "y": float(j["y"]), "z": float(j["z"])}
+            burn = int(j.get("fuel_used") or 0)
+        except (KeyError, TypeError, ValueError):
+            raise ExobioError("Spansh: Sprung ohne Name oder Koordinaten "
+                              "(Format geaendert?).") from None
+        if route and route[-1]["name"].lower() == node["name"].lower():
+            continue  # Zwischenziel: Spansh fuehrt es als Ankunft und als Abflug
+        node["waypoint"] = bool(0 < i < len(jumps) - 1 and j.get("is_desired_destination"))
+        route.append(node)
+        burns.append(burn if len(route) > 1 else 0)
+    if fuel is None:
+        # Spansh rechnet mit leerem Tank: Bedarf = Tank beim Start laut Spansh
+        need = int(jumps[0].get("fuel_in_tank") or 0)
+        have = carrier.get("have")
+        tank, market = (int(have) if have is not None else need), None
+    else:
+        need, tank, market = None, int(fuel), max(int(carrier.get("market") or 0), 0)
+    carrier_fuel_notes(route, burns, tank, need)
+    total = sum(dist(a, b) for a, b in zip(route, route[1:]))
+    log(f"Carrier-Route: {len(route) - 1} Spruenge, {total:.0f} ly, {sum(burns)} t Tritium")
+    if need is not None:
+        log(f"Benoetigtes Tritium im Tank beim Start: {need} t")
+    log(carrier_fuel_summary(sum(burns), tank if fuel is not None or have is not None else None,
+                             market))
+    return route
+
+
+def carrier_fuel_summary(total, tank=None, market=None):
+    """Tritium fuer die ganze Route gegen Tank (+ Markt), als Text fuer Meldung/Anzeige."""
+    if tank is None:
+        return f"Tritium fuer die Route: {total} t"
+    have = tank + (market or 0)
+    what = f"Tank {tank} t" + (f" + Markt {market} t" if market is not None else "")
+    rest = "reicht" if have >= total else f"fehlen {total - have} t"
+    return f"Tritium fuer die Route: {total} t ({what}: {rest})"
+
+
+def carrier_fuel_notes(route, burns, tank, need=None):
+    """Tank Sprung fuer Sprung herunterrechnen und Hinweise setzen (body_names). Elite fuellt den
+    Tank nicht von selbst: Reicht er fuer den naechsten Sprung nicht mehr, wird dort auf
+    CARRIER_TANK nachgetankt (Herkunft egal: Markt, Schiff, Kauf). burns[i] = Verbrauch des
+    Sprungs zu route[i]; need = Bedarf laut Spansh (Startzeile im Bedarfsmodus)."""
+    for i, node in enumerate(route):
+        notes = []
+        if i:
+            tank -= burns[i]
+            node["tritium"] = burns[i]
+        if i == 0 and need is not None:
+            notes.append(f"Bedarf {need} t Tritium")
+        notes.append(f"Tank {tank} t" + (f" (-{burns[i]} t)" if i else ""))
+        if i + 1 < len(route) and tank < burns[i + 1]:
+            notes.append(f"auf {CARRIER_TANK} t nachtanken")
+            tank = CARRIER_TANK
+        if node.pop("waypoint", False):
+            notes.append("Zwischenziel")
+        node["body_names"] = notes
 
 
 def plan_route(csv_path=None, start=None, start_coords=None, auto_start=None, min_bodies=2,

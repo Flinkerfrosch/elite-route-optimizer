@@ -5,7 +5,8 @@ Voraussetzung: Python. Bei Fehlern → Fehlertabelle in der README.md.
 ## 1. Oberfläche starten
 
 Elite starten, dann Doppelklick auf **`gui.bat`**. Das Fenster bleibt die ganze Session offen
-(„Immer im Vordergrund“ unten rechts hält es über Elite im rahmenlosen Fenstermodus).
+(„Immer im Vordergrund“ unten rechts hält es über Elite im rahmenlosen Fenstermodus). Solange
+Elite vorne ist, geht die Maus durch das Fenster; zum Bedienen Alt+Tab.
 
 ## 2. Route berechnen
 
@@ -40,6 +41,15 @@ Koordinaten `X / Y / Z`) →
 deine Position; kennt Spansh Start oder Ziel nicht, beginnt bzw. endet die Route beim nächsten
 bekannten System.
 Geflogen wird wie oben; die Spalte „Hinweis“ zeigt Tankstopps und Neutronensterne.
+„Schon aufgeladen“ setzt das Tool selbst, wenn du gerade im Neutronenstrahl warst.
+
+## Carrier-Route
+
+Reiter „Einstellungen“ → oben **„Carrier-Route“** → Ziel eintragen (mehrere mit `;`) →
+**„Route berechnen“**. Standort, Tritium und belegter Platz kommen aus dem Journal (vorher im
+Spiel einmal die Carrier-Verwaltung öffnen, dann stimmen sie). Die Spalte „Hinweis“ zählt den
+Tank Sprung für Sprung herunter und sagt, wo du nachtanken musst; oben steht, wie viel Tritium die
+ganze Route braucht und ob Tank und Markt reichen.
 
 ## Punkt auf einem Planeten anfliegen
 

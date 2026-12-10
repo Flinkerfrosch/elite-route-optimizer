@@ -34,6 +34,8 @@ MARK_DONE, MARK_HERE, MARK_NEXT = "\u2713", "\u25cf", "\u25ba"  # Haken, Punkt, 
 LIVE_INTERVAL_MS = 2000
 NAV_INTERVAL_MS = 250  # Status.json lesen (nur bei Overlay an oder Reiter Koordinaten offen)
 LIVE_REFRESH_EVENTS = {"Commander", "ScanOrganic", "SellOrganicData", "Died"}
+PASSTHROUGH_MS = 300  # pruefen, ob Elite vorne ist (Maus durchs Fenster lassen)
+ELITE_EXE = "elitedangerous64.exe"
 
 
 # ----------------------------
@@ -122,6 +124,78 @@ class BackgroundTask:
         except tk.TclError:
             return  # Fenster wurde geschlossen
         self.widget.after(100, self._poll)
+
+
+class _ForegroundCheck:
+    """Ist Elite das Fenster im Vordergrund? (Windows, per ctypes; Ergebnis je Fenster gemerkt)"""
+
+    def __init__(self):
+        self.hwnd, self.result = None, False
+        self.ok = os.name == "nt"
+        if not self.ok:
+            return
+        try:
+            import ctypes
+            from ctypes import wintypes
+            self.ct, self.wt = ctypes, wintypes
+            self.user32 = ctypes.WinDLL("user32")
+            self.kernel32 = ctypes.WinDLL("kernel32")
+            self.user32.GetForegroundWindow.restype = wintypes.HWND
+            self.user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND,
+                                                             ctypes.POINTER(wintypes.DWORD)]
+            self.kernel32.OpenProcess.restype = wintypes.HANDLE
+            self.kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            self.kernel32.QueryFullProcessImageNameW.argtypes = [
+                wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+            self.kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        except (OSError, AttributeError, ImportError):
+            self.ok = False
+
+    def elite(self):
+        if not self.ok:
+            return False
+        hwnd = self.user32.GetForegroundWindow()
+        if not hwnd:
+            return False
+        if hwnd == self.hwnd:
+            return self.result
+        pid = self.wt.DWORD()
+        self.user32.GetWindowThreadProcessId(hwnd, self.ct.byref(pid))
+        result = False
+        handle = self.kernel32.OpenProcess(0x1000, False, pid.value)  # nur Abfrage
+        if handle:
+            try:
+                buf = self.ct.create_unicode_buffer(520)
+                size = self.wt.DWORD(520)
+                if self.kernel32.QueryFullProcessImageNameW(handle, 0, buf, self.ct.byref(size)):
+                    result = os.path.basename(buf.value).lower() == ELITE_EXE
+            finally:
+                self.kernel32.CloseHandle(handle)
+        self.hwnd, self.result = hwnd, result
+        return result
+
+
+def set_click_through(win, on):
+    """Mausklicks gehen durch das Fenster hindurch (Windows; WS_EX_LAYERED + WS_EX_TRANSPARENT).
+    Rueckgabe False, wenn es nicht geht."""
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        user32 = ctypes.windll.user32
+        hwnd = int(win.wm_frame(), 16)
+        GWL_EXSTYLE, LWA_ALPHA = -20, 0x2
+        WS_EX_LAYERED, WS_EX_TRANSPARENT = 0x80000, 0x20
+        style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        if on:
+            user32.SetWindowLongW(hwnd, GWL_EXSTYLE, style | WS_EX_LAYERED | WS_EX_TRANSPARENT)
+            user32.SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA)  # voll sichtbar
+        else:
+            user32.SetWindowLongW(hwnd, GWL_EXSTYLE,
+                                  style & ~(WS_EX_LAYERED | WS_EX_TRANSPARENT))
+        return True
+    except (OSError, AttributeError, ValueError):
+        return False
 
 
 def make_tree(parent, columns):
@@ -297,6 +371,19 @@ class RoutePanel(ttk.Frame):
         self.v_plot_algo = tk.StringVar(value=core.GALAXY_ALGORITHMS.get(
             algo, core.GALAXY_ALGORITHMS[core.GALAXY_OPTIONS["algorithm"]]))
         self.v_ship = tk.StringVar(value="(wird gelesen ...)")
+        self.v_plot_charged = tk.BooleanVar(value=False)  # aus dem Journal, nicht gespeichert
+        # Carrier-Route
+        self.v_carrier_target = tk.StringVar(value=s.get("carrier_target", ""))
+        kind = s.get("carrier_kind", "fleet")
+        self.v_carrier_kind = tk.StringVar(value=core.CARRIER_TYPES.get(
+            kind, core.CARRIER_TYPES["fleet"])["label"])
+        self.v_carrier_fuel = tk.StringVar(value=s.get("carrier_fuel", ""))
+        self.v_carrier_market = tk.StringVar(value=s.get("carrier_market", "0"))
+        self.v_carrier_used = tk.StringVar(value=s.get("carrier_used", ""))
+        self.v_carrier_calc = tk.BooleanVar(value=s.get("carrier_calc", False))
+        self.carrier_stats_time = s.get("carrier_stats_time")  # Stand der eingetragenen Werte
+        self.v_carrier_pos = tk.StringVar(value="(wird gelesen ...)")
+        self.v_carrier_info = tk.StringVar(value="")
         self.route_file = s.get("route_file")  # zuletzt angezeigte Routendatei
 
         self._build(targets, parent)
@@ -305,6 +392,8 @@ class RoutePanel(ttk.Frame):
         self.read_position()
         self.load_existing_route()
         self.after(600, self.refresh_ship)
+        self.after(650, self.refresh_charged)
+        self.after(700, self.refresh_carrier)
 
     # --- Aufbau ---
     def _build(self, targets, notebook):
@@ -319,8 +408,8 @@ class RoutePanel(ttk.Frame):
         form.columnconfigure(1, weight=1)
         IND = (22, 0)  # Einrueckung unter einem Auswahlknopf
         r = 0
-        # Zeilen nur fuer eine Routenart; _update_states blendet die andere Gruppe aus
-        self._exo_rows, self._plot_rows = [], []
+        # Zeilen nur fuer bestimmte Routenarten; _update_states blendet die anderen aus
+        self._kind_rows = []  # (Widget, Routenarten)
         group = None
 
         def head(text):
@@ -328,35 +417,43 @@ class RoutePanel(ttk.Frame):
             w = ttk.Label(form, text=text, font=("TkDefaultFont", 9, "bold"))
             w.grid(row=r, column=0, columnspan=2, sticky="w", pady=(10 if r else 0, 2))
             if group is not None:
-                group.append(w)
+                self._kind_rows.append((w, group))
             r += 1
 
         def line(widget, pady: "int | tuple[int, int]" = 1, **kw):
             nonlocal r
             widget.grid(row=r, column=0, columnspan=2, sticky="w", pady=pady, **kw)
             if group is not None:
-                group.append(widget)
+                self._kind_rows.append((widget, group))
             r += 1
             return widget
 
         f = line(ttk.Frame(form))  # Routenart (ohne Ueberschrift, spart Hoehe)
-        ttk.Radiobutton(f, text="Exo-Route (Spansh-Bodies)", value="exo", variable=self.v_kind,
-                        command=self._update_states).pack(side="left")
-        ttk.Radiobutton(f, text="Ziel-Route (Galaxy Plotter)", value="plotter",
-                        variable=self.v_kind, command=self._update_states).pack(
-            side="left", padx=(12, 0))
+        for i, (text, value) in enumerate((("Exo-Route", "exo"),
+                                           ("Ziel-Route (Plotter)", "plotter"),
+                                           ("Carrier-Route", "carrier"))):
+            ttk.Radiobutton(f, text=text, value=value, variable=self.v_kind,
+                            command=self._update_states).pack(side="left",
+                                                              padx=(12 if i else 0, 0))
 
         head("Start")
+        group = ("exo", "plotter")
         f = line(ttk.Frame(form))
         ttk.Radiobutton(f, text="Aktuelle Position:", value="auto", variable=self.v_start_mode,
                         command=self._update_states).pack(side="left")
         ttk.Label(f, textvariable=self.v_auto_pos).pack(side="left", padx=(4, 0))
+        group = ("carrier",)
+        f = line(ttk.Frame(form))
+        ttk.Radiobutton(f, text="Standort des Carriers:", value="auto",
+                        variable=self.v_start_mode, command=self._update_states).pack(side="left")
+        ttk.Label(f, textvariable=self.v_carrier_pos).pack(side="left", padx=(4, 0))
+        group = None
         f = line(ttk.Frame(form))
         ttk.Radiobutton(f, text="System:", value="name", variable=self.v_start_mode,
                         command=self._update_states).pack(side="left")
         self.e_start_name = ttk.Entry(f, textvariable=self.v_start_name, width=34)
         self.e_start_name.pack(side="left", padx=(4, 0))
-        group = self._exo_rows  # Galaxy Plotter braucht einen Systemnamen
+        group = ("exo",)  # Galaxy Plotter und Carrier brauchen einen Systemnamen
         line(ttk.Radiobutton(form, text="Koordinaten X / Y / Z:", value="coords",
                              variable=self.v_start_mode, command=self._update_states))
         f = line(ttk.Frame(form), padx=IND)
@@ -430,7 +527,7 @@ class RoutePanel(ttk.Frame):
         ttk.Label(f, text="Ausgabedatei:").pack(side="left")
         ttk.Entry(f, textvariable=self.v_out, width=30).pack(side="left", padx=(4, 0))
 
-        group = self._plot_rows
+        group = ("plotter",)
         head("Ziel")
         f = line(ttk.Frame(form))
         ttk.Label(f, text="System:").pack(side="left")
@@ -445,8 +542,11 @@ class RoutePanel(ttk.Frame):
         ttk.Button(f, text="Neu lesen", command=self.refresh_ship).pack(side="left")
         ttk.Label(f, textvariable=self.v_ship).pack(side="left", padx=(8, 0))
         head("Optionen")
-        for text, var in (("Neutronensterne nutzen (Supercharge)", self.v_plot_neutron),
-                          ("FSD-Injektionen immer nutzen", self.v_plot_inject),
+        line(ttk.Checkbutton(form, text="Neutronensterne nutzen (Supercharge)",
+                             variable=self.v_plot_neutron))
+        line(ttk.Checkbutton(form, text="Schon aufgeladen (folgt dem Journal)",
+                             variable=self.v_plot_charged), padx=IND)
+        for text, var in (("FSD-Injektionen immer nutzen", self.v_plot_inject),
                           ("FSD-Injektionen nur wenn noetig", self.v_plot_inject_req),
                           ("Sekundaersterne meiden", self.v_plot_secondary),
                           ("An jedem Scoop-Stern tanken", self.v_plot_refuel)):
@@ -456,12 +556,57 @@ class RoutePanel(ttk.Frame):
         self.c_plot_algo = ttk.Combobox(f, textvariable=self.v_plot_algo, state="readonly",
                                         width=14, values=list(core.GALAXY_ALGORITHMS.values()))
         self.c_plot_algo.pack(side="left", padx=(4, 0))
+
+        group = ("carrier",)
+        head("Ziel")
+        f = line(ttk.Frame(form))
+        ttk.Label(f, text="System:").pack(side="left")
+        self.c_carrier_target = ttk.Combobox(f, textvariable=self.v_carrier_target, width=32,
+                                             values=[t.title() for t in core.KNOWN_TARGETS])
+        self.c_carrier_target.pack(side="left", padx=(4, 0))
+        line(ttk.Label(form, text="Mehrere Ziele mit ; trennen, sie werden der Reihe nach "
+                                  "angeflogen.", style="Hint.TLabel", wraplength=440,
+                       justify="left"))
+        head("Carrier (aus dem Journal)")
+        f = line(ttk.Frame(form))
+        self.c_carrier_kind = ttk.Combobox(
+            f, textvariable=self.v_carrier_kind, state="readonly", width=16,
+            values=[t["label"] for t in core.CARRIER_TYPES.values()])
+        self.c_carrier_kind.pack(side="left")
+        self.c_carrier_kind.bind("<<ComboboxSelected>>",
+                                 lambda e: self.refresh_carrier(fill=True))
+        ttk.Button(f, text="Neu lesen", command=lambda: self.refresh_carrier(fill=True)).pack(
+            side="left", padx=(6, 0))
+        f = line(ttk.Frame(form), pady=(4, 1))
+        ttk.Label(f, text="Tritium im Tank:").pack(side="left")
+        self.e_carrier_fuel = ttk.Entry(f, textvariable=self.v_carrier_fuel, width=6)
+        self.e_carrier_fuel.pack(side="left", padx=(4, 0))
+        ttk.Label(f, text="t   im Markt:").pack(side="left", padx=(2, 0))
+        self.e_carrier_market = ttk.Entry(f, textvariable=self.v_carrier_market, width=6)
+        self.e_carrier_market.pack(side="left", padx=(4, 0))
+        ttk.Label(f, text="t").pack(side="left", padx=(2, 0))
+        f = line(ttk.Frame(form))
+        ttk.Label(f, text="Belegter Platz:").pack(side="left")
+        ttk.Entry(f, textvariable=self.v_carrier_used, width=7).pack(side="left", padx=(4, 0))
+        ttk.Label(f, text="t (Ladung, Crew, Module)").pack(side="left", padx=(2, 0))
+        line(ttk.Checkbutton(form, text="Tritiumbedarf berechnen (Markt egal)",
+                             variable=self.v_carrier_calc, command=self._update_states))
+        line(ttk.Label(form, textvariable=self.v_carrier_info, style="Hint.TLabel",
+                       wraplength=440, justify="left"))
+
+        group = ("plotter", "carrier")
         line(ttk.Label(form, text="Spansh rechnet die Route; das dauert Sekunden bis Minuten.",
                        style="Hint.TLabel"), pady=(6, 1))
 
         group = None
         line(ttk.Button(form, text="Route berechnen", command=self.compute_from_settings),
              pady=(14, 0))
+        head("Fenster")
+        line(ttk.Checkbutton(form, text="Maus geht durchs Fenster, solange Elite vorne ist",
+                             variable=self.app.v_passthrough))
+        line(ttk.Label(form, text="Gegen das Hineinrutschen der Maus beim Fliegen. Zum Bedienen "
+                                  "Alt+Tab oder das Fenster in der Taskleiste anklicken.",
+                       style="Hint.TLabel", wraplength=440, justify="left"))
 
     def _build_flight(self):
         """Reiter Route: Knoepfe oben, der Rest gehoert der Tabelle."""
@@ -501,19 +646,17 @@ class RoutePanel(ttk.Frame):
         self.compute()
 
     def _update_states(self):
-        plotter = self.v_kind.get() == "plotter"
-        for w in self._exo_rows:
-            if plotter:
-                w.grid_remove()
-            else:
-                w.grid()
-        for w in self._plot_rows:
-            if plotter:
+        kind = self.v_kind.get()
+        for w, kinds in self._kind_rows:
+            if kind in kinds:
                 w.grid()
             else:
                 w.grid_remove()
-        if plotter and self.v_start_mode.get() == "coords":
-            self.v_start_mode.set("auto")  # Galaxy Plotter braucht einen Systemnamen
+        if kind != "exo" and self.v_start_mode.get() == "coords":
+            self.v_start_mode.set("auto")  # Plotter und Carrier brauchen einen Systemnamen
+        # Bedarf berechnen: Markt egal, der Tank bleibt zum Vergleich mit dem Bedarf
+        self.e_carrier_market.configure(state="disabled" if self.v_carrier_calc.get()
+                                        else "normal")
         online = self.v_source.get() == "spansh"
         for w in (self.s_max_bodies, self.e_spansh_url, self.c_pre_odyssey):
             w.configure(state="normal" if online else "disabled")
@@ -726,15 +869,17 @@ class RoutePanel(ttk.Frame):
         if self.busy:
             return
         self.clear_log()
-        plotter = self.v_kind.get() == "plotter"
+        kind = self.v_kind.get()
+        collect, job = {"plotter": (self.collect_plot_params, self._plot_job),
+                        "carrier": (self.collect_carrier_params, self._carrier_job)}.get(
+            kind, (self.collect_params, self._compute_job))
         try:
-            params = self.collect_plot_params() if plotter else self.collect_params()
+            params = collect()
         except core.ExobioError as e:
             self.log(f"FEHLER: {e}", err=True)
             return
         self.app.save()
         self._set_busy(True)
-        job = self._plot_job if plotter else self._compute_job
         BackgroundTask(self, lambda log: job(params, log),
                        self._on_computed, self._on_compute_error, self.log)
 
@@ -755,6 +900,8 @@ class RoutePanel(ttk.Frame):
                             "use_injections": self.v_plot_inject.get(),
                             "use_injections_when_required": self.v_plot_inject_req.get(),
                             "exclude_secondary": self.v_plot_secondary.get(),
+                            "is_supercharged": (self.v_plot_neutron.get()
+                                                and self.v_plot_charged.get()),
                             "algorithm": self._plot_algorithm()}}
 
     def _plot_algorithm(self):
@@ -801,6 +948,106 @@ class RoutePanel(ttk.Frame):
             return
         self.v_ship.set(f"{ship['ship']}, Sprungweite {core.max_jump_range(ship):.1f} ly")
 
+    def refresh_charged(self):
+        """Haken "Schon aufgeladen" aus dem neuesten Journal (live: on_events)."""
+        BackgroundTask(self, lambda log: core.is_supercharged(), self.v_plot_charged.set,
+                       lambda msg: None)
+
+    def on_events(self, events):
+        """Live-Events: Aufgeladen-Zustand nachfuehren, Carrier-Stand neu lesen."""
+        charged = self.v_plot_charged.get()
+        for ev in events:
+            charged = core.supercharged_after(ev, charged)
+        if charged != self.v_plot_charged.get():
+            self.v_plot_charged.set(charged)
+        if any(ev.get("event") in core.CARRIER_EVENTS for ev in events):
+            self.refresh_carrier()
+
+    # --- Carrier-Route ---
+    def _carrier_kind(self):
+        label = self.v_carrier_kind.get()
+        for key, t in core.CARRIER_TYPES.items():
+            if t["label"] == label:
+                return key
+        return "fleet"
+
+    def refresh_carrier(self, fill=False):
+        """Standort und Werte des Carriers aus dem Journal. Die Eingabefelder werden nur bei
+        fill (Knopf "Neu lesen", Art gewechselt) oder neueren Werten im Journal ueberschrieben."""
+        kind = self._carrier_kind()
+        BackgroundTask(self, lambda log: core.carrier_from_journal(kind),
+                       lambda info: self._on_carrier(info, fill),
+                       lambda msg: self.v_carrier_pos.set("nicht lesbar"))
+
+    def _on_carrier(self, info, fill):
+        pos = info["system"] or "nicht im Journal"
+        if info["pending"]:
+            pos += f" (Sprung nach {info['pending']} angemeldet)"
+        self.v_carrier_pos.set(pos)
+        if info["stats_time"] is None:
+            self.v_carrier_info.set("Keine Carrier-Werte im Journal: im Spiel einmal die "
+                                    "Carrier-Verwaltung oeffnen oder die Werte eintragen.")
+            return
+        when = f"{core.local_time(info['stats_time']):%d.%m.%Y %H:%M}"
+        self.v_carrier_info.set(f"Werte aus dem Journal vom {when} (Carrier-Verwaltung). "
+                                f"Nach Spruengen ist weniger Tritium im Tank.")
+        if fill or info["stats_time"] != self.carrier_stats_time:
+            self.carrier_stats_time = info["stats_time"]
+            if info["fuel"] is not None:
+                self.v_carrier_fuel.set(str(info["fuel"]))
+            if info["used"] is not None:
+                self.v_carrier_used.set(str(info["used"]))
+
+    def collect_carrier_params(self):
+        dests = [d.strip() for d in self.v_carrier_target.get().split(";") if d.strip()]
+        if not dests:
+            raise core.ExobioError("Carrier-Route: bitte ein Ziel eingeben (mehrere mit ; "
+                                   "trennen).")
+        start = None
+        if self.v_start_mode.get() == "name":
+            start = self.v_start_name.get().strip()
+            if not start:
+                raise core.ExobioError("Startsystem: bitte einen Namen eingeben.")
+        carrier = {"kind": self._carrier_kind(), "fuel": None, "market": 0,
+                   "used": parse_int(self.v_carrier_used.get(), "Belegter Platz", 0)}
+        if self.v_carrier_calc.get():
+            have = self.v_carrier_fuel.get().strip()
+            carrier["have"] = int(have) if have.isdigit() else None  # nur zum Vergleich
+        else:
+            carrier["fuel"] = parse_int(self.v_carrier_fuel.get(), "Tritium im Tank", 0)
+            market = self.v_carrier_market.get().strip()
+            carrier["market"] = parse_int(market, "Tritium im Markt", 0) if market else 0
+        return {"start": start, "destinations": dests, "carrier": carrier}
+
+    @staticmethod
+    def _carrier_job(p, log):
+        """Laeuft im Hintergrund-Thread: keine tkinter-Aufrufe!"""
+        start = p["start"]
+        if start is None:
+            info = core.carrier_from_journal(p["carrier"]["kind"])
+            if not info["system"]:
+                raise core.ExobioError("Standort des Carriers nicht im Journal (Elite einmal "
+                                       "starten). Alternative: Start als System angeben.")
+            start = info["system"]
+            log(f"Standort des Carriers (aus Journal): {start}")
+            if info["pending"]:
+                log(f"HINWEIS: Sprung nach {info['pending']} ist angemeldet; die Route beginnt "
+                    f"am jetzigen Standort.", err=True)
+        route = core.spansh_carrier_route(start, p["destinations"], p["carrier"], log=log)
+        out = core.save_route(str(APP_DIR / core.CARRIER_FILE), route, log)
+        log(f"Route geschrieben nach: {os.path.basename(out)}")
+        try:
+            core.write_route_coords(core.coords_path_for(out), route)
+        except OSError as e:
+            log(f"Koordinatendatei nicht geschrieben ({e.strerror}).", err=True)
+        car = p["carrier"]
+        tank = car["fuel"] if car["fuel"] is not None else car.get("have")
+        market = car["market"] if car["fuel"] is not None else None
+        fuel = core.carrier_fuel_summary(sum(n.get("tritium", 0) for n in route), tank, market)
+        return {"route": route, "out": out, "kind": "carrier",
+                "stats": {"length": core.total_length(route),
+                          "fuel": fuel.replace("Tritium fuer die Route: ", "Tritium ")}}
+
     def _set_busy(self, busy):
         self.busy = busy
         self.b_compute.configure(state="disabled" if busy else "normal")
@@ -828,9 +1075,11 @@ class RoutePanel(ttk.Frame):
         self.progress_name = None
         self.app.map.set_route(self.rows, core.coords_path_for(result["out"]))
         self._after_rows()
-        if result.get("kind") == "plotter":
-            self.v_summary.set(f"Galaxy Plotter: {len(route) - 1} Spruenge, "
-                               f"{st['length']:.0f} ly -> {os.path.basename(result['out'])}")
+        if result.get("kind") in ("plotter", "carrier"):
+            what = "Galaxy Plotter" if result["kind"] == "plotter" else "Carrier"
+            fuel = f"\n{st['fuel']}" if "fuel" in st else ""
+            self.v_summary.set(f"{what}: {len(route) - 1} Spruenge, {st['length']:.0f} ly "
+                               f"-> {os.path.basename(result['out'])}{fuel}")
         else:
             self.v_summary.set(f"{len(route) - 1} Ziele, {st['length']:.0f} ly gesamt "
                                f"-> {os.path.basename(result['out'])}")
@@ -843,7 +1092,8 @@ class RoutePanel(ttk.Frame):
     # --- Tabelle ---
     def show_rows(self, rows):
         self.rows = rows
-        plot = os.path.basename(self.route_file or "") == core.PLOTTER_FILE
+        plot = os.path.basename(self.route_file or "") in (core.PLOTTER_FILE,
+                                                            core.CARRIER_FILE)
         self.tree.heading("names", text="Hinweis" if plot else "Body-Namen")
         self.tree.delete(*self.tree.get_children())
         for i, r in enumerate(rows):
@@ -941,6 +1191,11 @@ class RoutePanel(ttk.Frame):
             "plot_secondary": self.v_plot_secondary.get(),
             "plot_inject_required": self.v_plot_inject_req.get(),
             "plot_algorithm": self._plot_algorithm(),
+            "carrier_target": self.v_carrier_target.get(), "carrier_kind": self._carrier_kind(),
+            "carrier_fuel": self.v_carrier_fuel.get(),
+            "carrier_market": self.v_carrier_market.get(),
+            "carrier_used": self.v_carrier_used.get(), "carrier_calc": self.v_carrier_calc.get(),
+            "carrier_stats_time": self.carrier_stats_time,
             "route_file": self.route_file,
         }
 
@@ -1817,6 +2072,9 @@ class App(tk.Tk):
         self.v_live = tk.BooleanVar(value=self.settings.get("live", True))
         self.v_topmost = tk.BooleanVar(value=self.settings.get("topmost", True))
         self.v_dark = tk.BooleanVar(value=self.settings.get("dark", False))
+        self.v_passthrough = tk.BooleanVar(value=self.settings.get("passthrough", True))
+        self._fg = _ForegroundCheck()
+        self._through = False  # Fenster gerade klick-durchlaessig?
         self.style = ttk.Style(self)
         self.base_theme = self.style.theme_use()  # Windows-Standard fuer "hell"
         self.watcher = None
@@ -1859,13 +2117,15 @@ class App(tk.Tk):
         self.after(200, self.onhand.reload)
         self.after(300, self.stats.reload)
         self.after(LIVE_INTERVAL_MS, self._live_tick)
+        self.after(PASSTHROUGH_MS, self._passthrough_tick)
 
     def status(self, text):
         self.v_status.set(f"{datetime.now():%H:%M:%S}  {text}")
 
     def comboboxes(self):
         """Alle Comboboxen (deren Auswahlliste ist ein tk-Widget und braucht eigene Farben)."""
-        return [self.route.c_target, self.route.c_plot_target, self.route.c_plot_algo]
+        return [self.route.c_target, self.route.c_plot_target, self.route.c_plot_algo,
+                self.route.c_carrier_target, self.route.c_carrier_kind]
 
     # --- Live-Modus ---
     def set_watcher(self, watcher, current_system):
@@ -1877,6 +2137,16 @@ class App(tk.Tk):
     def _apply_topmost(self):
         """Fenster ueber dem Spiel halten (Elite im rahmenlosen Fenstermodus)."""
         self.attributes("-topmost", self.v_topmost.get())
+
+    def _passthrough_tick(self):
+        """Solange Elite vorne ist, gehen Mausklicks durch das Fenster (die unsichtbare Maus
+        rutscht beim Fliegen sonst ins Fenster). Sichtbar und im Vordergrund bleibt es."""
+        try:
+            want = bool(self.v_passthrough.get() and self.v_topmost.get() and self._fg.elite())
+            if want != self._through and set_click_through(self, want):
+                self._through = want
+        finally:
+            self.after(PASSTHROUGH_MS, self._passthrough_tick)
 
     def _on_live_toggle(self):
         self.status("Live an: Proben und Routenfortschritt folgen dem Journal."
@@ -1893,6 +2163,7 @@ class App(tk.Tk):
         if not events:
             return
         self.onhand.feed(events)
+        self.route.on_events(events)
         loadouts = [ev for ev in events if ev.get("event") == "Loadout"]
         if loadouts:
             self.route.refresh_ship(loadouts[-1])  # Schiff gewechselt oder umgebaut
@@ -1909,6 +2180,7 @@ class App(tk.Tk):
         self.settings["live"] = self.v_live.get()
         self.settings["topmost"] = self.v_topmost.get()
         self.settings["dark"] = self.v_dark.get()
+        self.settings["passthrough"] = self.v_passthrough.get()
         save_settings(self.settings)
 
     def on_close(self):

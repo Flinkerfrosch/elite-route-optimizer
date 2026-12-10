@@ -73,8 +73,11 @@ Verkauf von selbst; die Statistik bleibt beim Knopf „Aktualisieren“.
 
 Fehler erscheinen rot oben im Reiter „Route“; alle Meldungen der letzten Berechnung
 (Spansh-Fortschritt, Hinweise, Fehler) stehen im Reiter „Meldungen“. „Immer im Vordergrund“
-(unten rechts, Standard an) hält das Fenster über Elite im rahmenlosen Fenstermodus. Der Haken
-„Dunkel“ daneben schaltet auf ein dunkles Farbschema (bleibt gespeichert).
+(unten rechts, Standard an) hält das Fenster über Elite im rahmenlosen Fenstermodus. Solange
+Elite vorne ist, geht die Maus durch das Fenster hindurch (Einstellungen → „Fenster“, Standard
+an): Die unsichtbare Maus rutscht beim Fliegen sonst ins Fenster. Zum Bedienen Alt+Tab oder das
+Fenster in der Taskleiste anklicken. Der Haken „Dunkel“ schaltet auf ein dunkles Farbschema
+(bleibt gespeichert).
 
 Ohne Oberfläche (Terminal): `python optimizer.py` ohne Argumente.
 Dann wird der neueste Spansh-Export gesucht (Downloads + Projektordner) und die aktuelle
@@ -184,7 +187,7 @@ fliegen willst. Nicht beides gleichzeitig nutzen, sonst kopieren beide.
 
 | Datei | Zweck |
 |---|---|
-| `gui.py` / `gui.bat` | Oberfläche: Exo-Route und Ziel-Route (Galaxy Plotter) berechnen/laden, Karte, Systeme kopieren, Proben, Statistik, Koordinaten-Navigation mit Overlay (Doppelklick auf `gui.bat`) |
+| `gui.py` / `gui.bat` | Oberfläche: Exo-Route, Ziel-Route (Galaxy Plotter) und Carrier-Route berechnen/laden, Karte, Systeme kopieren, Proben, Statistik, Koordinaten-Navigation mit Overlay (Doppelklick auf `gui.bat`) |
 | `gui_settings.json` | Letzte Eingaben, Fenstergröße und eigene gemerkte Punkte der Oberfläche; Löschen entfernt auch die gemerkten Punkte |
 | `optimizer.py` | Das Skript (Filter + Routing + Export) |
 | `exobio_core.py` | Gemeinsame Logik aller Skripte (und der geplanten GUI); muss neben den Skripten liegen |
@@ -194,6 +197,7 @@ fliegen willst. Nicht beides gleichzeitig nutzen, sonst kopieren beide.
 | `body1.csv` (o. ä.) | Roher Spansh-Export — Input, niemals ins Plugin laden |
 | `route.csv` | Berechnete Route — DAS ist die Plugin-Importdatei |
 | `route_plotter.csv` | Ziel-Route aus dem Galaxy Plotter (nur in der Oberfläche) |
+| `route_carrier.csv` | Carrier-Route (nur in der Oberfläche) |
 | `route_HHMMSS.csv` | Ausweichdatei, wenn `route.csv` gesperrt ist |
 | `route.txt` | Namensliste für manuelles Kopieren (optional) |
 | `route_coords.json` (bzw. `<Routendatei>_coords.json`) | Koordinaten der Route für die Kartenansicht; nicht ins Plugin laden |
@@ -238,7 +242,9 @@ von selbst). Schiffsname und Kennung werden nicht an Spansh geschickt.
 
 Optionen wie auf der Website, Standard wie dort üblich: Neutronensterne nutzen (Supercharge) und
 an jedem Scoop-Stern tanken an, FSD-Injektionen (immer / nur wenn nötig) und Sekundärsterne
-meiden aus, Algorithmus „Optimistic“; Fracht und Reservetank 0. Spansh rechnet im Hintergrund,
+meiden aus, Algorithmus „Optimistic“; Fracht und Reservetank 0. „Schon aufgeladen“ folgt dem
+Journal: Nach dem Auftanken im Strahl eines Neutronensterns (Ereignis `JetConeBoost`) ist der Haken
+an, der nächste Sprung nimmt ihn wieder weg. Der Haken lässt sich auch von Hand setzen. Spansh rechnet im Hintergrund,
 das dauert Sekunden bis Minuten; der Fortschritt steht im Reiter „Meldungen“.
 
 Kennt Spansh das Startsystem nicht (z. B. gerade erst entdeckt), plottet das Tool ab dem
@@ -253,6 +259,27 @@ Die Route landet in `route_plotter.csv` (eigene Datei, die Exo-`route.csv` bleib
 erscheint im Reiter Route; die Spalte „Hinweis“ zeigt Neutronenstern, FSD-Injektion und
 Tankstopps. Live-Fortschritt und automatisches Kopieren funktionieren wie bei der Exo-Route.
 Ein Terminal-Befehl dafür fehlt (noch).
+
+## Carrier-Route (Reiter „Einstellungen“ → „Carrier-Route“)
+
+Der Spansh Fleet Carrier Router ohne Website. Start ist der Standort deines Carriers aus dem
+Journal (oder ein eingetragenes System), Ziel ein System; mehrere Ziele mit `;` trennen, sie
+werden der Reihe nach angeflogen.
+
+Tritium im Tank und belegter Platz (Ladung, Crew, Module) kommen aus dem Journal: Elite schreibt
+sie, wenn du im Spiel die Carrier-Verwaltung öffnest. Darunter steht, von wann die Werte sind;
+nach Sprüngen ist weniger im Tank, dann die Verwaltung kurz öffnen oder die Zahl eintragen.
+Tritium im Markt (Laderaum) bitte selbst eintragen: Wie viel davon im Carrier liegt, steht nicht im
+Journal (Handelsaufträge anderer Spieler tauchen dort nicht auf). „Tritiumbedarf berechnen“ lässt
+Spansh ausrechnen, wie viel Tritium du im Tank brauchst.
+Auswahl Fleet Carrier oder Squadron Carrier (Geschwader-Carrier).
+
+Die Route landet in `route_carrier.csv`. Die Spalte „Hinweis“ zählt den Tank ab deinem Stand
+Sprung für Sprung herunter (mit Verbrauch). Elite füllt den Tank nicht von selbst aus dem Markt:
+Reicht der Tank für den nächsten Sprung nicht mehr, steht dort „auf 1000 t nachtanken“, danach
+geht es ab 1000 t weiter. Oben steht das Tritium für die ganze Route, verglichen mit Tank und
+Markt („reicht“ oder „fehlen … t“). Bist du an Bord, folgen Fortschritt und automatisches Kopieren
+den Carrier-Sprüngen wie bei den anderen Routen.
 
 ## Koordinaten auf einem Planeten anfliegen (Reiter „Koordinaten“)
 

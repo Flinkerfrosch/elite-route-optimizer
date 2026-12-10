@@ -1031,6 +1031,218 @@ class GalaxyFallbackTest(unittest.TestCase):
                                    call=fake, source_coords={"x": 0, "y": 0, "z": 0}, pause=0)
 
 
+class SuperchargeTest(unittest.TestCase):
+    def test_aufgeladen_bis_zum_naechsten_sprung(self):
+        charged = False
+        for e, want in ((ev("t", "FSDJump", StarSystem="Testsystem A"), False),
+                        (ev("t", "JetConeBoost", BoostValue=4.0), True),
+                        (ev("t", "Scan"), True),
+                        (ev("t", "FSDJump", StarSystem="Testsystem B"), False),
+                        (ev("t", "JetConeBoost", BoostValue=4.0), True),
+                        (ev("t", "Died"), False)):
+            charged = core.supercharged_after(e, charged)
+            self.assertEqual(charged, want, e["event"])
+
+    def test_nur_neuestes_journal(self):
+        with tempfile.TemporaryDirectory() as d:
+            write_journal(d, "Journal.2030-01-01T100000.01.log", [
+                ev("2030-01-01T10:00:00Z", "JetConeBoost", BoostValue=4.0)])
+            self.assertTrue(core.is_supercharged(d))
+            write_journal(d, "Journal.2030-01-02T100000.01.log", [
+                ev("2030-01-02T10:00:00Z", "Commander", Name="TESTCMDR")])
+            self.assertFalse(core.is_supercharged(d))  # neue Sitzung
+            self.assertFalse(core.is_supercharged(Path(d) / "leer"))
+
+    def test_formular_is_supercharged(self):
+        fake = FakePlotter(queued=0)
+        ship = core.ship_from_loadout(make_loadout())
+        log = Log()
+        core.spansh_galaxy_route("A", "B", ship, {"is_supercharged": True}, call=fake, pause=0,
+                                 log=log)
+        self.assertEqual(fake.calls[0][2]["is_supercharged"], 1)
+        self.assertTrue(any("aufgeladen" in m for m in log.out))
+
+
+FC_ID, SQ_ID = 111111, 222222
+
+
+def carrier_stats(ts, cid=FC_ID, kind="FleetCarrier", fuel=700, free=15000):
+    return ev(ts, "CarrierStats", CarrierID=cid, CarrierType=kind, FuelLevel=fuel,
+              SpaceUsage={"TotalCapacity": 25000, "FreeSpace": free})
+
+
+class CarrierJournalTest(unittest.TestCase):
+    NOW = datetime(2030, 1, 3, 12, 0, tzinfo=timezone.utc)
+
+    def read(self, d, kind="fleet"):
+        return core.carrier_from_journal(kind, base=d, now=self.NOW)
+
+    def test_standort_und_werte(self):
+        with tempfile.TemporaryDirectory() as d:
+            write_journal(d, "Journal.2030-01-01T100000.01.log", [
+                carrier_stats("2030-01-01T10:00:00Z"),
+                ev("2030-01-01T10:01:00Z", "CarrierLocation", CarrierType="FleetCarrier",
+                   CarrierID=FC_ID, StarSystem="Testsystem Alt"),
+                ev("2030-01-01T10:02:00Z", "CarrierDepositFuel", CarrierID=FC_ID, Amount=100,
+                   Total=800)])
+            write_journal(d, "Journal.2030-01-02T100000.01.log", [
+                ev("2030-01-02T10:00:00Z", "CarrierLocation", CarrierType="SquadronCarrier",
+                   CarrierID=SQ_ID, StarSystem="Testsystem Geschwader"),
+                ev("2030-01-02T10:00:01Z", "CarrierLocation", CarrierType="FleetCarrier",
+                   CarrierID=FC_ID, StarSystem="Testsystem Heim")])
+            info = self.read(d)
+            self.assertEqual(info["system"], "Testsystem Heim")
+            self.assertEqual((info["fuel"], info["used"]), (800, 10000))
+            self.assertEqual(info["stats_time"], "2030-01-01T10:02:00Z")
+            self.assertIsNone(info["pending"])
+            sq = self.read(d, "squadron")
+            self.assertEqual(sq["system"], "Testsystem Geschwader")
+            self.assertIsNone(sq["fuel"])
+
+    def test_angemeldeter_sprung(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = [carrier_stats("2030-01-03T10:00:00Z"),
+                    ev("2030-01-03T10:00:01Z", "CarrierLocation", CarrierType="FleetCarrier",
+                       CarrierID=FC_ID, StarSystem="Testsystem A")]
+            write_journal(d, "Journal.2030-01-03T100000.01.log", base + [
+                ev("2030-01-03T11:00:00Z", "CarrierJumpRequest", CarrierType="FleetCarrier",
+                   CarrierID=FC_ID, SystemName="Testsystem B",
+                   DepartureTime="2030-01-03T11:15:00Z")])
+            self.assertEqual(self.read(d)["system"], "Testsystem B")  # Abflug vorbei
+            write_journal(d, "Journal.2030-01-03T100000.01.log", base + [
+                ev("2030-01-03T11:50:00Z", "CarrierJumpRequest", CarrierType="FleetCarrier",
+                   CarrierID=FC_ID, SystemName="Testsystem C",
+                   DepartureTime="2030-01-03T12:05:00Z")])
+            info = self.read(d)
+            self.assertEqual((info["system"], info["pending"]), ("Testsystem A", "Testsystem C"))
+            write_journal(d, "Journal.2030-01-03T100000.01.log", base + [
+                ev("2030-01-03T11:00:00Z", "CarrierJumpRequest", CarrierType="FleetCarrier",
+                   CarrierID=FC_ID, SystemName="Testsystem B",
+                   DepartureTime="2030-01-03T11:15:00Z"),
+                ev("2030-01-03T11:01:00Z", "CarrierJumpCancelled", CarrierType="FleetCarrier",
+                   CarrierID=FC_ID)])
+            self.assertEqual(self.read(d)["system"], "Testsystem A")
+
+    def test_sprung_an_bord_und_aelteres_journal(self):
+        with tempfile.TemporaryDirectory() as d:
+            # altes Format ohne CarrierType = Fleet Carrier
+            write_journal(d, "Journal.2030-01-01T100000.01.log", [
+                ev("2030-01-01T10:00:00Z", "CarrierStats", CarrierID=FC_ID, FuelLevel=500,
+                   SpaceUsage={"TotalCapacity": 25000, "FreeSpace": 25000})])
+            write_journal(d, "Journal.2030-01-02T100000.01.log", [
+                ev("2030-01-02T10:00:00Z", "CarrierJump", MarketID=FC_ID,
+                   StarSystem="Testsystem Bord"),
+                ev("2030-01-02T10:05:00Z", "CarrierJump", MarketID=999,
+                   StarSystem="Testsystem Fremd")])
+            info = self.read(d)
+            self.assertEqual((info["system"], info["fuel"], info["used"]),
+                             ("Testsystem Bord", 500, 0))
+
+    def test_ohne_carrier(self):
+        with tempfile.TemporaryDirectory() as d:
+            write_journal(d, "Journal.2030-01-01T100000.01.log", [
+                ev("2030-01-01T10:00:00Z", "Commander", Name="TESTCMDR")])
+            self.assertEqual(self.read(d), {"system": None, "pending": None, "fuel": None,
+                                            "used": None, "stats_time": None})
+            with self.assertRaises(core.ExobioError):
+                self.read(d, "zeppelin")
+
+
+class FakeCarrier:
+    """Erfundener Fleet Carrier Router: Auftrag -> Ergebnis (Zwischenziel doppelt wie Spansh)."""
+
+    def __init__(self, error=None):
+        self.calls, self.error = [], error
+
+    def __call__(self, method, path, body=None, form=None):
+        self.calls.append((method, path, form))
+        if method == "POST":
+            if self.error:
+                raise core._spansh_error(self.error, "Spansh hat die Anfrage abgelehnt: ")
+            return {"job": "TEST-JOB", "status": "queued"}
+
+        def j(name, x, tank, used=0, restock=0, desired=0, market=0):
+            return {"name": name, "x": x, "y": 0, "z": 0, "fuel_in_tank": tank,
+                    "fuel_used": used, "must_restock": int(bool(restock)),
+                    "restock_amount": restock, "is_desired_destination": desired,
+                    "tritium_in_market": market}
+        jumps = [j("Testsystem Start", 0, 600, desired=1, market=200),
+                 j("Testsystem Mitte", 500, 500, used=200, desired=1),
+                 j("Testsystem Mitte", 500, 500, desired=1),
+                 j("Testsystem Leer", 1000, 1000, used=300, restock=600),
+                 j("Testsystem Ziel", 1400, 920, used=150, desired=1)]
+        return {"status": "ok", "result": {"jumps": jumps}}
+
+
+class CarrierRouteTest(unittest.TestCase):
+    def test_formular_und_route(self):
+        fake, log = FakeCarrier(), Log()
+        route = core.spansh_carrier_route(
+            "Testsystem Start", ["Testsystem Mitte", " ", "Testsystem Ziel"],
+            {"kind": "fleet", "used": 16000, "fuel": 600, "market": 200},
+            call=fake, pause=0, log=log)
+        method, path, form = fake.calls[0]
+        self.assertEqual((method, path), ("POST", "/fleetcarrier/route"))
+        self.assertEqual(form["destinations"], ["Testsystem Mitte", "Testsystem Ziel"])
+        self.assertEqual((form["capacity"], form["mass"], form["capacity_used"]),
+                         (25000, 25000, 16000))
+        self.assertEqual((form["calculate_starting_fuel"], form["fuel_loaded"],
+                          form["tritium_stored"]), (0, 600, 200))
+        self.assertEqual([n["name"] for n in route], ["Testsystem Start", "Testsystem Mitte",
+                                                      "Testsystem Leer", "Testsystem Ziel"])
+        # eigener Tank 600 t: -200 -> 400, -300 -> 100 (reicht nicht fuer 150) -> nachtanken
+        self.assertEqual(route[0]["body_names"], ["Tank 600 t"])
+        self.assertEqual(route[1]["body_names"], ["Tank 400 t (-200 t)", "Zwischenziel"])
+        self.assertEqual(route[2]["body_names"],
+                         ["Tank 100 t (-300 t)", "auf 1000 t nachtanken"])
+        self.assertEqual(route[3]["body_names"], ["Tank 850 t (-150 t)"])
+        self.assertEqual([n.get("tritium") for n in route], [None, 200, 300, 150])
+        self.assertIn("Carrier-Route: 3 Spruenge, 1400 ly, 650 t Tritium", log.out)
+        self.assertIn("Tritium fuer die Route: 650 t (Tank 600 t + Markt 200 t: reicht)",
+                      log.out)
+
+    def test_tritium_zusammenfassung(self):
+        self.assertEqual(core.carrier_fuel_summary(4708, 819, 1000),
+                         "Tritium fuer die Route: 4708 t (Tank 819 t + Markt 1000 t: "
+                         "fehlen 2889 t)")
+        self.assertEqual(core.carrier_fuel_summary(300, 819),
+                         "Tritium fuer die Route: 300 t (Tank 819 t: reicht)")
+        self.assertEqual(core.carrier_fuel_summary(300), "Tritium fuer die Route: 300 t")
+
+    def test_bedarf_berechnen_und_geschwader(self):
+        fake, log = FakeCarrier(), Log()
+        route = core.spansh_carrier_route("Testsystem Start", ["Testsystem Ziel"],
+                                          {"kind": "squadron", "used": 0, "fuel": None,
+                                           "have": 500}, call=fake, pause=0, log=log)
+        form = fake.calls[0][2]
+        self.assertEqual(form["calculate_starting_fuel"], 1)
+        self.assertNotIn("fuel_loaded", form)
+        self.assertEqual((form["capacity"], form["mass"]), (60000, 15000))
+        self.assertEqual(route[0]["body_names"], ["Bedarf 600 t Tritium", "Tank 500 t"])
+        # eigener Tank 500 t: 300 t nach Mitte reichen genau, in Leer nachtanken
+        self.assertEqual(route[1]["body_names"], ["Tank 300 t (-200 t)", "Zwischenziel"])
+        self.assertEqual(route[2]["body_names"], ["Tank 0 t (-300 t)", "auf 1000 t nachtanken"])
+        self.assertIn("Tritium fuer die Route: 650 t (Tank 500 t: fehlen 150 t)", log.out)
+        self.assertTrue(any("Benoetigtes Tritium" in m and "600 t" in m for m in log.out))
+
+    def test_eingaben_pruefen(self):
+        for dests, carrier in ((["  "], {"used": 0, "fuel": 100}),
+                               (["B"], {"used": 30000, "fuel": 100}),
+                               (["B"], {"used": 0, "fuel": 1500}),
+                               (["B"], {"kind": "zeppelin", "used": 0, "fuel": 1})):
+            with self.assertRaises(core.ExobioError):
+                core.spansh_carrier_route("A", dests, carrier, call=FakeCarrier(), pause=0,
+                                          log=Log())
+
+    def test_unbekanntes_ziel(self):
+        fake = FakeCarrier(error="Could not find destination system")
+        with self.assertRaises(core.SpanshUnknownSystem) as cm:
+            core.spansh_carrier_route("A", ["Testsystem Gibtsnicht"], {"used": 0, "fuel": 1},
+                                      call=fake, pause=0, log=Log())
+        self.assertEqual(cm.exception.which, "destination")
+        self.assertIn("Zielsystem ist Spansh nicht bekannt", str(cm.exception))
+
+
 class RouteMapDataTest(unittest.TestCase):
     def test_match_route_coords(self):
         rows = [{"name": "Testsystem A"}, {"name": "Testsystem B"}, {"name": "Testsystem C"}]

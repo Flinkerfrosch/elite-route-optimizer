@@ -30,7 +30,10 @@ Hauptweg ist die tkinter-Oberfläche `gui.py`.
   `surface_distance`, `ApproachTracker` (Ankunftszeit aus Abnahme der Entfernung, Elite liefert
   keine Geschwindigkeit), `parse_latlon`, `norm_body` (Body-Vergleich ohne Leerzeichen). `RoutePanel.log` schreibt in `MessagesPanel`; FEHLER zusätzlich als rote Zeile
   oben im Reiter Route (`l_error`, verschwindet bei der nächsten Berechnung) und in der
-  Statusleiste. „Immer im Vordergrund“ (`-topmost`, Standard an). Haken „Dunkel“ → `apply_theme(app, dark)`:
+  Statusleiste. „Immer im Vordergrund“ (`-topmost`, Standard an). „Maus geht durchs Fenster“
+  (`App.v_passthrough`, Einstellungen „Fenster“, Standard an): `App._passthrough_tick` prüft alle
+  300 ms per `_ForegroundCheck` (ctypes, Prozessname `EliteDangerous64.exe`), ob Elite vorne ist,
+  und schaltet `set_click_through` (WS_EX_LAYERED + WS_EX_TRANSPARENT, alpha 255). Haken „Dunkel“ → `apply_theme(app, dark)`:
   dunkel = ttk-Theme `clam` mit Farben aus `DARK`, hell = Windows-Standard (`app.base_theme`);
   tk-Widgets bekommen Farben direkt (`MessagesPanel.set_colors`, `RouteMap.set_colors` mit
   `MAP_COLORS`/`MAP_PALETTES`, Combobox-Listen über `app.comboboxes()`). Keine festen Farben in
@@ -127,10 +130,45 @@ liefert eine gespeicherte Suche. `count` ist bei 10.000 gekappt. Treffer haben i
   Ohne Koordinaten bleibt der Spansh-Fehler stehen.
 - `spansh_system_coords(name)`: `GET /api/search/systems?q=` (unscharfe Suche, exakter Name
   wird herausgesucht) → Koordinaten oder None.
-- GUI: `RoutePanel.v_kind` „exo“/„plotter“ blendet `_exo_rows`/`_plot_rows` um; Ergebnis nach
+- „Schon aufgeladen“ (`is_supercharged` im Formular): `supercharged_after(ev, charged)` –
+  `JetConeBoost` lädt auf, `FSDJump`/`Died`/`Resurrect` entladen; `is_supercharged(base)` liest
+  nur das neueste Journal. GUI-Haken `v_plot_charged` (nicht gespeichert), live über
+  `RoutePanel.on_events`.
+- GUI: `RoutePanel.v_kind` „exo“/„plotter“/„carrier“; `_kind_rows` = (Widget, Routenarten),
+  `_update_states` blendet um. Plotter-Ergebnis nach
   `APP_DIR/PLOTTER_FILE` (`route_plotter.csv`) + Koordinatendatei, `route_file` merkt die zuletzt
   gezeigte Route. Spalte „Body-Namen“ heißt bei der Plotter-Datei „Hinweis“.
 - Tests: `make_loadout()` (erfundenes Loadout) und `FakePlotter` statt Netz.
+- Polling für alle Spansh-Routenaufträge: `_spansh_job(path, form, log, call, pause, timeout_s,
+  clock)`. `spansh_call` kodiert Listen im Formular als mehrfaches Feld (`doseq`).
+
+## Carrier-Route (`exobio_core.py`, nur GUI: Routenart „Carrier-Route“)
+
+- `carrier_from_journal(kind, base, now)` → `{system, pending, fuel, used, stats_time}`: sammelt
+  `CARRIER_EVENTS` (Zeilenfilter `"Carrier`) vom neuesten Journal rückwärts, bis Werte und
+  Standort des eigenen Carriers da sind. ID aus `CarrierStats`/`CarrierLocation` der passenden
+  `CarrierType` (alt ohne Typ = FleetCarrier). Standort: `CarrierLocation`, `CarrierJump` mit
+  `MarketID` = ID, oder `CarrierJumpRequest` nach `DepartureTime` (ohne `CarrierJumpCancelled`).
+  `used` = `TotalCapacity - FreeSpace`, `fuel` aus `CarrierStats`/`CarrierDepositFuel`.
+- `spansh_carrier_route(source, destinations, carrier, ...)`: Formular-POST
+  `/api/fleetcarrier/route` mit `source`, `destinations` (Liste), `capacity`/`mass` aus
+  `CARRIER_TYPES` (fleet 25000/25000, squadron 60000/15000), `capacity_used`,
+  `calculate_starting_fuel` (1 = Bedarf berechnen) bzw. `fuel_loaded` + `tritium_stored`.
+  Ergebnis wie beim Plotter; Zwischenziele liefert Spansh doppelt (werden zusammengelegt).
+  Spansh füllt den Tank vor jedem Sprung aus dem Markt auf (stimmt nicht mit dem Spiel überein),
+  daher rechnet `carrier_fuel_notes(route, burns, tank, need)` selbst: nur `fuel_used` von
+  Spansh, Tank ab dem eigenen Stand herunter; reicht er für den nächsten Sprung nicht, „auf 1000 t
+  nachtanken“ (keine Kaufempfehlung, Nutzerwunsch). Hinweise „Tank N t (-V t)“, „Zwischenziel“,
+  Startzeile im Bedarfsmodus „Bedarf N t Tritium“ (Tank dann ab `carrier["have"]`).
+  `node["tritium"]` = Verbrauch; `carrier_fuel_summary(total, tank, market)` = Gesamtmenge gegen
+  Tank + Markt (Meldung und zweite Zeile der Zusammenfassung). Tritium-Bestand im Carrier steht
+  nicht im Journal (Bilanz aus CargoTransfer/Markt/Tanken geht wegen fremder Handelsaufträge nicht
+  auf), bleibt Eingabe. Unbekanntes Ziel:
+  „Could not find destination system“ (in `SPANSH_UNKNOWN`), kein Ausweichen.
+- GUI: Ergebnis nach `APP_DIR/CARRIER_FILE` (`route_carrier.csv`); Eingabefelder Tank/Platz werden
+  nur bei „Neu lesen“, Artwechsel oder neuerem `stats_time` (gespeichert als
+  `carrier_stats_time`) aus dem Journal überschrieben. Live: Carrier-Events → `refresh_carrier`.
+- Tests: `FakeCarrier`, `carrier_stats()` mit erfundenen IDs.
 
 ## Architektur Route (`exobio_core.py`, aufgerufen von `optimizer.py`)
 
