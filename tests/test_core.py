@@ -4,12 +4,14 @@ Alle Daten sind erfunden und entstehen in temporaeren Ordnern
 (keine echten Journals, Commander- oder Systemnamen)."""
 
 import csv
+import io
 import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -1369,3 +1371,93 @@ class SurfaceNavTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FakeGitHub:
+    """Erfundenes Repository auf GitHub: Commit, Dateibaum und ZIP."""
+
+    def __init__(self, files, corrupt=None):
+        self.files, self.corrupt, self.urls = files, corrupt, []
+
+    def __call__(self, url, timeout=30):
+        self.urls.append(url)
+        if url.endswith("/commits/HEAD"):
+            return json.dumps({"sha": "abc123", "commit": {
+                "committer": {"date": "2030-01-02T10:00:00Z"},
+                "message": "Neue Funktion\n\nDetails", "tree": {"sha": "tree1"}}}).encode()
+        if "/git/trees/tree1" in url:
+            return json.dumps({"tree": [
+                {"path": p, "type": "blob", "sha": core.git_blob_sha(d)}
+                for p, d in self.files.items()] + [{"path": "tests", "type": "tree"}]}).encode()
+        if url.endswith("/zip/abc123"):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as z:
+                for p, d in self.files.items():
+                    z.writestr("repo-abc123/" + p, self.corrupt if p == "gui.py" and
+                               self.corrupt else d)
+            return buf.getvalue()
+        raise AssertionError(url)
+
+
+class UpdateTest(unittest.TestCase):
+    FILES = {"gui.py": b"print('neu')\n", "exobio_core.py": b"x = 1\n",
+             "gui.bat": b"@echo off\nstart gui\n", "tests/test_neu.py": b"pass\n",
+             ".claude/hooks/x.py": b"dev\n", "../boese.py": b"nein\n"}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.dir = Path(self.tmp.name)
+        (self.dir / "gui.py").write_bytes(b"print('alt')\r\n")
+        (self.dir / "exobio_core.py").write_bytes(b"x = 1\r\n")  # gleich, nur CRLF
+        (self.dir / "gui.bat").write_bytes(b"@echo off\r\nstart gui\r\n")
+        (self.dir / "gui_settings.json").write_text("{}", encoding="utf-8")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_suchen_und_einspielen(self):
+        gh = FakeGitHub(self.FILES)
+        info = core.check_update(self.dir, get=gh)
+        self.assertEqual((info["status"], info["sha"], info["message"]),
+                         ("update", "abc123", "Neue Funktion"))
+        self.assertEqual(sorted(f["path"] for f in info["files"]),
+                         ["gui.py", "tests/test_neu.py"])  # CRLF zaehlt nicht als Aenderung
+        log = Log()
+        done = core.apply_update(self.dir, info, get=gh, log=log)
+        self.assertEqual(done, ["gui.py", "tests/test_neu.py"])
+        self.assertEqual((self.dir / "gui.py").read_bytes(), b"print('neu')\n")
+        self.assertTrue((self.dir / "tests" / "test_neu.py").is_file())
+        self.assertFalse((self.dir / ".claude").exists())
+        self.assertFalse((self.dir.parent / "boese.py").exists())
+        self.assertEqual((self.dir / "gui_settings.json").read_text(encoding="utf-8"), "{}")
+        self.assertEqual(list(self.dir.glob("*.update")), [])
+        self.assertIn("02.01.2030", log.out[0])
+        self.assertEqual(core.check_update(self.dir, get=gh)["status"], "current")
+
+    def test_bat_mit_crlf(self):
+        files = dict(self.FILES, **{"gui.bat": b"@echo off\nstart neu\n"})
+        gh = FakeGitHub(files)
+        core.apply_update(self.dir, core.check_update(self.dir, get=gh), get=gh, log=Log())
+        self.assertEqual((self.dir / "gui.bat").read_bytes(), b"@echo off\r\nstart neu\r\n")
+
+    def test_falsche_pruefsumme_aendert_nichts(self):
+        gh = FakeGitHub(self.FILES, corrupt=b"print('manipuliert')\n")
+        info = core.check_update(self.dir, get=gh)
+        with self.assertRaises(core.ExobioError) as cm:
+            core.apply_update(self.dir, info, get=gh, log=Log())
+        self.assertIn("Pruefsumme", str(cm.exception))
+        self.assertEqual((self.dir / "gui.py").read_bytes(), b"print('alt')\r\n")
+        self.assertFalse((self.dir / "tests").exists())
+
+    def test_git_arbeitskopie(self):
+        (self.dir / ".git").mkdir()
+        gh = FakeGitHub(self.FILES)
+        self.assertEqual(core.check_update(self.dir, get=gh)["status"], "dev")
+        self.assertEqual(gh.urls, [])  # fragt GitHub gar nicht erst
+        with self.assertRaises(core.ExobioError):
+            core.apply_update(self.dir, {"sha": "abc123", "files": [{"path": "gui.py"}]},
+                              get=gh, log=Log())
+
+    def test_git_pruefsumme(self):
+        # wie "git hash-object": leere Datei
+        self.assertEqual(core.git_blob_sha(b""), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391")

@@ -7,7 +7,8 @@ Elite im Anzeigemodus „Rahmenloses Fenster“. Installation und Fehlertabelle:
 
 Elite starten, dann Doppelklick auf **`gui.bat`**. Das Fenster bleibt die ganze Session offen
 („Immer im Vordergrund“ unten rechts hält es über Elite im rahmenlosen Fenstermodus). Solange
-Elite vorne ist, geht die Maus durch das Fenster; zum Bedienen Alt+Tab.
+Elite vorne ist, geht die Maus durch das Fenster; zum Bedienen Alt+Tab. Neue Versionen bietet
+das Tool beim Start selbst an (Einstellungen → „Programm“).
 
 ## 2. Route berechnen
 

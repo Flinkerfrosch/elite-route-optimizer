@@ -15,6 +15,8 @@ import json
 import math
 import os
 import queue
+import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -607,6 +609,15 @@ class RoutePanel(ttk.Frame):
         line(ttk.Label(form, text="Gegen das Hineinrutschen der Maus beim Fliegen. Zum Bedienen "
                                   "Alt+Tab oder das Fenster in der Taskleiste anklicken.",
                        style="Hint.TLabel", wraplength=440, justify="left"))
+        head("Programm")
+        line(ttk.Checkbutton(form, text="Beim Start nach Updates suchen",
+                             variable=self.app.v_update_check))
+        f = line(ttk.Frame(form))
+        self.app.b_update = ttk.Button(f, text="Jetzt nach Updates suchen",
+                                       command=lambda: self.app.check_update(manual=True))
+        self.app.b_update.pack(side="left")
+        line(ttk.Label(form, textvariable=self.app.v_update_info, style="Hint.TLabel",
+                       wraplength=440, justify="left"))
 
     def _build_flight(self):
         """Reiter Route: Knoepfe oben, der Rest gehoert der Tabelle."""
@@ -2073,6 +2084,9 @@ class App(tk.Tk):
         self.v_topmost = tk.BooleanVar(value=self.settings.get("topmost", True))
         self.v_dark = tk.BooleanVar(value=self.settings.get("dark", False))
         self.v_passthrough = tk.BooleanVar(value=self.settings.get("passthrough", True))
+        self.v_update_check = tk.BooleanVar(value=self.settings.get("update_check", True))
+        self.v_update_info = tk.StringVar(value="")
+        self.updating = False
         self._fg = _ForegroundCheck()
         self._through = False  # Fenster gerade klick-durchlaessig?
         self.style = ttk.Style(self)
@@ -2118,6 +2132,8 @@ class App(tk.Tk):
         self.after(300, self.stats.reload)
         self.after(LIVE_INTERVAL_MS, self._live_tick)
         self.after(PASSTHROUGH_MS, self._passthrough_tick)
+        if self.v_update_check.get():
+            self.after(1500, self.check_update)
 
     def status(self, text):
         self.v_status.set(f"{datetime.now():%H:%M:%S}  {text}")
@@ -2147,6 +2163,71 @@ class App(tk.Tk):
                 self._through = want
         finally:
             self.after(PASSTHROUGH_MS, self._passthrough_tick)
+
+    # --- Update ---
+    def check_update(self, manual=False):
+        """Auf GitHub nach einer neueren Version suchen (im Hintergrund). Beim Start wird fuer
+        dieselbe Version nur einmal gefragt; ueber den Knopf immer."""
+        if self.updating:
+            return
+        self.updating = True
+        self.b_update.configure(state="disabled")
+        self.v_update_info.set("Suche nach Updates ...")
+        BackgroundTask(self, lambda log: core.check_update(APP_DIR),
+                       lambda info: self._on_update_info(info, manual),
+                       lambda msg: self._on_update_error(msg, manual))
+
+    def _update_done(self):
+        self.updating = False
+        self.b_update.configure(state="normal")
+
+    def _on_update_error(self, msg, manual):
+        self._update_done()
+        self.v_update_info.set(f"FEHLER: {msg}")
+        if manual:
+            self.status(f"FEHLER: {msg}")
+
+    def _on_update_info(self, info, manual):
+        self._update_done()
+        if info["status"] == "dev":
+            self.v_update_info.set("Git-Arbeitskopie: aktualisieren mit git pull.")
+            return
+        when = core.de_date(info["date"][:10])
+        if info["status"] == "current":
+            self.v_update_info.set(f"Aktuell (neueste Version vom {when}).")
+            if manual:
+                self.status("Keine neue Version.")
+            return
+        n = len(info["files"])
+        self.v_update_info.set(f"Neue Version vom {when}: {info['message']} ({n} Datei(en)).")
+        self.status("Neue Version verfuegbar (Einstellungen -> Programm).")
+        if not manual and self.settings.get("update_skip") == info["sha"]:
+            return  # diese Version wurde schon einmal abgelehnt
+        ok = messagebox.askyesno(
+            "Neue Version", f"Neue Version vom {when}:\n\n{info['message']}\n\n"
+            f"Jetzt aktualisieren? Das Fenster startet danach neu. Deine Einstellungen und "
+            f"Routen bleiben erhalten.", parent=self)
+        if not ok:
+            self.settings["update_skip"] = info["sha"]
+            return
+        self.updating = True
+        self.b_update.configure(state="disabled")
+        self.v_update_info.set("Update wird geladen ...")
+        BackgroundTask(self, lambda log: core.apply_update(APP_DIR, info, log=log),
+                       lambda files: self._restart(), lambda msg: self._on_update_error(msg, True),
+                       self.messages.log)
+
+    def _restart(self):
+        """Nach dem Update: Einstellungen sichern und das Fenster neu starten."""
+        self.save()
+        try:
+            subprocess.Popen([sys.executable, str(APP_DIR / "gui.py")], cwd=str(APP_DIR))
+        except OSError as e:
+            self._update_done()
+            self.v_update_info.set(f"Update eingespielt. Bitte gui.bat neu starten "
+                                   f"({e.strerror}).")
+            return
+        self.destroy()
 
     def _on_live_toggle(self):
         self.status("Live an: Proben und Routenfortschritt folgen dem Journal."
@@ -2181,6 +2262,7 @@ class App(tk.Tk):
         self.settings["topmost"] = self.v_topmost.get()
         self.settings["dark"] = self.v_dark.get()
         self.settings["passthrough"] = self.v_passthrough.get()
+        self.settings["update_check"] = self.v_update_check.get()
         save_settings(self.settings)
 
     def on_close(self):

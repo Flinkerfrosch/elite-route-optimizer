@@ -9,6 +9,8 @@ Regeln:
 """
 
 import csv
+import hashlib
+import io
 import json
 import math
 import os
@@ -20,7 +22,8 @@ import urllib.parse
 import urllib.request
 from collections import Counter, defaultdict, deque
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
+import zipfile
 
 
 class ExobioError(Exception):
@@ -1916,3 +1919,153 @@ def fmt_duration(s):
     s = int(round(s))
     h, rest = divmod(s, 3600)
     return f"{h}:{rest // 60:02d}:{rest % 60:02d}" if h else f"{rest // 60}:{rest % 60:02d}"
+
+
+# ----------------------------
+# Update ueber GitHub
+# ----------------------------
+UPDATE_REPO = "Flinkerfrosch/elite-route-optimizer"
+UPDATE_API = "https://api.github.com/repos/" + UPDATE_REPO
+UPDATE_ZIP = "https://codeload.github.com/" + UPDATE_REPO + "/zip/"
+UPDATE_SKIP = (".claude/", ".github/")  # Werkzeuge fuer die Entwicklung, nicht fuers Programm
+CRLF_SUFFIXES = (".bat",)  # so stehen sie laut .gitattributes im Arbeitsordner
+
+
+def http_get(url, timeout=30):
+    """GET ohne Zusatzpakete. Rueckgabe: Bytes. Fehler als ExobioError."""
+    req = urllib.request.Request(url, headers={"User-Agent": SPANSH_USER_AGENT,
+                                               "Accept": "application/vnd.github+json"})
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read()
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            raise ExobioError("Update: Projekt auf GitHub nicht gefunden (privat?).") from None
+        if e.code in (403, 429):
+            raise ExobioError("Update: GitHub meldet zu viele Anfragen. Spaeter erneut "
+                              "versuchen.") from None
+        raise ExobioError(f"Update: GitHub antwortet mit HTTP {e.code}.") from None
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise ExobioError(f"Update: GitHub nicht erreichbar "
+                          f"({getattr(e, 'reason', e)}).") from None
+
+
+def _get_json(url, get):
+    try:
+        return json.loads(get(url).decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        raise ExobioError("Update: unerwartete Antwort von GitHub.") from None
+
+
+def git_blob_sha(data):
+    """SHA-1, wie Git eine Datei speichert (damit lassen sich Dateien mit GitHub vergleichen)."""
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+
+
+def _repo_bytes(data):
+    """Inhalt wie im Repository: Zeilenenden LF (Windows-Kopien haben evtl. CRLF)."""
+    return data.replace(b"\r\n", b"\n")
+
+
+def _matching_bytes(data, sha):
+    """data so, wie es zur Git-Pruefsumme passt (roh oder mit LF), sonst None."""
+    if git_blob_sha(data) == sha:
+        return data
+    lf = _repo_bytes(data)
+    return lf if git_blob_sha(lf) == sha else None
+
+
+def _update_path(path):
+    """Pfad aus dem Repository, der ins Programmverzeichnis gehoert (sonst None)."""
+    pp = PurePosixPath(path)
+    if pp.is_absolute() or ".." in pp.parts or not path or path.startswith(UPDATE_SKIP):
+        return None
+    return pp
+
+
+def check_update(app_dir, get=http_get):
+    """Gibt es eine neuere Version auf GitHub? Vergleicht jede Programmdatei mit dem Stand auf
+    GitHub (Git-Pruefsumme), eine Versionsnummer braucht es nicht.
+    Rueckgabe dict: status = "dev" (Git-Arbeitskopie, Update per git pull), "current" oder
+    "update"; dazu sha, date (ISO), message (erste Zeile) und files (geaenderte/neue Dateien)."""
+    app_dir = Path(app_dir)
+    if (app_dir / ".git").exists():
+        return {"status": "dev", "files": []}
+    head = _get_json(UPDATE_API + "/commits/HEAD", get)
+    try:
+        sha, commit = str(head["sha"]), head["commit"]
+        info = {"sha": sha, "date": str(commit["committer"]["date"]),
+                "message": str(commit["message"]).strip().splitlines()[0],
+                "tree": str(commit["tree"]["sha"])}
+    except (KeyError, TypeError, AttributeError, IndexError):
+        raise ExobioError("Update: unerwartete Antwort von GitHub.") from None
+    tree = _get_json(f"{UPDATE_API}/git/trees/{info['tree']}?recursive=1", get)
+    files = []
+    for item in tree.get("tree") or []:
+        if not isinstance(item, dict) or item.get("type") != "blob":
+            continue
+        rel = _update_path(str(item.get("path", "")))
+        if rel is None:
+            continue
+        local = app_dir.joinpath(*rel.parts)
+        try:
+            same = _matching_bytes(local.read_bytes(), item.get("sha")) is not None
+        except OSError:
+            same = False
+        if not same:
+            files.append({"path": str(rel), "sha": str(item.get("sha"))})
+    info.update(status="update" if files else "current", files=files)
+    return info
+
+
+def apply_update(app_dir, info, get=http_get, log=default_log):
+    """Laedt den Stand info["sha"] als ZIP von GitHub und ersetzt die geaenderten Dateien.
+    Jede Datei wird vorher gegen die Pruefsumme von GitHub geprueft; eigene Daten (Einstellungen,
+    Routen) bleiben unberuehrt. Rueckgabe: Liste der ersetzten Dateien."""
+    app_dir = Path(app_dir)
+    if (app_dir / ".git").exists():
+        raise ExobioError("Update: Git-Arbeitskopie, bitte mit git pull aktualisieren.")
+    want = {f["path"]: f["sha"] for f in info.get("files") or []}
+    if not want:
+        return []
+    log(f"Update: lade Version vom {de_date(info['date'][:10])} ...")
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(get(UPDATE_ZIP + info["sha"], timeout=120)))
+    except zipfile.BadZipFile:
+        raise ExobioError("Update: Download beschaedigt. Spaeter erneut versuchen.") from None
+    found = {}
+    for name in archive.namelist():
+        parts = PurePosixPath(name).parts
+        if len(parts) < 2 or name.endswith("/"):
+            continue
+        rel = "/".join(parts[1:])  # oberster Ordner im ZIP = <repo>-<sha>
+        if rel in want:
+            data = _matching_bytes(archive.read(name), want[rel])
+            if data is None:
+                raise ExobioError(f"Update: {rel} passt nicht zur Pruefsumme, abgebrochen.")
+            found[rel] = data
+    missing = sorted(set(want) - set(found))
+    if missing:
+        raise ExobioError(f"Update: {missing[0]} fehlt im Download, abgebrochen.")
+    # erst alles pruefen und neben die Ziele schreiben, dann austauschen
+    staged = []
+    try:
+        for rel, data in sorted(found.items()):
+            target = app_dir.joinpath(*PurePosixPath(rel).parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.suffix.lower() in CRLF_SUFFIXES and b"\r\n" not in data:
+                data = data.replace(b"\n", b"\r\n")
+            tmp = target.with_name(target.name + ".update")
+            tmp.write_bytes(data)
+            staged.append((tmp, target))
+        for tmp, target in staged:
+            os.replace(tmp, target)
+    except OSError as e:
+        for tmp, _target in staged:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+        raise ExobioError(f"Update: Datei nicht schreibbar ({e.strerror}).") from None
+    log(f"Update: {len(found)} Datei(en) ersetzt.")
+    return sorted(found)

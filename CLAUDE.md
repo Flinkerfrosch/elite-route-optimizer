@@ -144,6 +144,22 @@ liefert eine gespeicherte Suche. `count` ist bei 10.000 gekappt. Treffer haben i
 - Polling für alle Spansh-Routenaufträge: `_spansh_job(path, form, log, call, pause, timeout_s,
   clock)`. `spansh_call` kodiert Listen im Formular als mehrfaches Feld (`doseq`).
 
+## Update über GitHub (`exobio_core.py`, GUI: Einstellungen → „Programm“)
+
+- `check_update(app_dir, get=http_get)`: `GET api.github.com/repos/<UPDATE_REPO>/commits/HEAD`
+  + `git/trees/<tree>?recursive=1`, vergleicht jede Datei per Git-Blob-SHA-1 (`git_blob_sha`,
+  roh oder mit LF, `_matching_bytes`) → status `update`/`current`; mit `.git` im Ordner `dev`
+  (kein Netz, Update per git pull). Keine Versionsnummer nötig. `.claude/`, `.github/`, Pfade
+  mit `..` werden übersprungen.
+- `apply_update(app_dir, info, get, log)`: ZIP des Commits von codeload.github.com, jede Datei
+  gegen die SHA geprüft, erst alles als `*.update` schreiben, dann `os.replace`; `.bat` mit CRLF.
+  Gelöschte Dateien bleiben liegen. Eigene Daten (Einstellungen, Routen) werden nie angefasst.
+- GUI: `App.check_update(manual)` 1,5 s nach dem Start (Haken `update_check`, Standard an),
+  fragt pro Version nur einmal (`update_skip` = abgelehnte SHA), nach dem Einspielen
+  `App._restart` (speichern, `sys.executable gui.py` neu starten). Ohne Anmeldung: Repo muss
+  öffentlich sein, sonst HTTP 404 → Meldung „privat?“; GitHub erlaubt 60 Anfragen/h je IP.
+- Tests: `FakeGitHub` (erfundener Commit, Baum, ZIP).
+
 ## Carrier-Route (`exobio_core.py`, nur GUI: Routenart „Carrier-Route“)
 
 - `carrier_from_journal(kind, base, now)` → `{system, pending, fuel, used, stats_time}`: sammelt

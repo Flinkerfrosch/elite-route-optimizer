@@ -39,6 +39,11 @@ Alles läuft auf deinem Rechner. Nur für Routen werden Anfragen an Spansh gesch
 Gestartet wird mit **Doppelklick auf `gui.bat`** im entpackten Ordner. Elite vorher einmal
 gestartet haben, sonst gibt es noch kein Journal. EDMC oder andere Programme sind nicht nötig.
 
+**Updates kommen von selbst:** Beim Start schaut das Tool auf GitHub nach einer neueren
+Version. Gibt es eine, fragt es kurz nach, lädt die geänderten Dateien und startet neu. Deine
+Einstellungen, gemerkten Punkte und Routen bleiben erhalten. Abschalten oder von Hand suchen:
+Einstellungen → „Programm“.
+
 Windows fragt beim ersten Start evtl. nach („Der Computer wurde durch Windows geschützt“):
 „Weitere Informationen“ → „Trotzdem ausführen“. Das kommt bei jeder heruntergeladenen
 `.bat`-Datei.
@@ -203,7 +208,7 @@ Draufsicht der Route (oben = Richtung Sagittarius A*):
 
 ---
 
-## Was an Spansh geht
+## Was an Spansh und GitHub geht
 
 Spansh hat keine offizielle Schnittstelle. Das Tool nutzt dieselben Anfragen wie die Website.
 Gesendet wird nur, was die jeweilige Route braucht:
@@ -212,6 +217,10 @@ Gesendet wird nur, was die jeweilige Route braucht:
 - **Ziel-Route:** Start, Ziel und die Sprungwerte des FSD. Schiffsname und Kennung werden
   nicht gesendet.
 - **Carrier-Route:** Start, Ziel(e), belegter Platz und Tritium
+
+Für Updates fragt das Tool beim Start GitHub nach der neuesten Version des Projekts und lädt sie
+bei Bedarf herunter. Dabei wird nichts über dich gesendet. Jede Datei wird vor dem Ersetzen gegen
+die Prüfsumme von GitHub geprüft.
 
 Commander-Name, Proben, Statistik und gemerkte Punkte bleiben auf deinem Rechner. Ändert
 Spansh etwas an der Website, kommt eine `FEHLER`-Meldung. Dann bitte melden.
@@ -229,6 +238,7 @@ Spansh etwas an der Website, kommt eine `FEHLER`-Meldung. Dann bitte melden.
 | „… hat keine Spalten X, Y, Z“ | CSV-Export ohne Koordinaten | In Spansh X, Y, Z mit auswählen oder „Spansh-Suche online“ |
 | „Kein Spansh-Bodysuche-Export gefunden“ | Keine Body-Suche-CSV in Downloads/Projektordner | Export herunterladen oder Quelle „Spansh-Suche online“ |
 | Carrier-Werte fehlen oder sind alt | Carrier-Verwaltung seit Langem nicht geöffnet | Im Spiel kurz öffnen, dann „Neu lesen“ |
+| „Update: Projekt auf GitHub nicht gefunden“ | Projekt ist auf GitHub (noch) privat | Nichts zu tun, das Tool läuft normal weiter; oder Updates in den Einstellungen abschalten |
 | Maus lässt sich im Tool nicht bedienen | Elite ist das aktive Fenster | Alt+Tab, oder Einstellungen → „Fenster“ abschalten |
 
 ---
