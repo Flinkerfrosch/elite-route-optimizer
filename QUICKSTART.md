@@ -1,6 +1,7 @@
 # Quickstart — Exobiologie-Route in 3 Schritten
 
-Voraussetzung: Python. Bei Fehlern → Fehlertabelle in der README.md.
+Voraussetzung: Python 3 von python.org (beim Installieren „Add python.exe to PATH“ anhaken) und
+Elite im Anzeigemodus „Rahmenloses Fenster“. Installation und Fehlertabelle: [README.md](README.md).
 
 ## 1. Oberfläche starten
 
@@ -10,7 +11,8 @@ Elite vorne ist, geht die Maus durch das Fenster; zum Bedienen Alt+Tab.
 
 ## 2. Route berechnen
 
-Reiter „Einstellungen“ → Quelle **„Spansh-Suche online“** (Standard) → **„Route berechnen“**.
+Reiter „Einstellungen“ → oben **„Exo-Route“**, Quelle **„Spansh-Suche online“** (Standard) →
+**„Route berechnen“**.
 Die Route erscheint im Reiter „Route“ (Flugansicht); dort berechnet „Route berechnen“ später
 mit denselben Einstellungen neu.
 Die Bodies kommen direkt von Spansh, rund um deine aktuelle Position, mit den eingebauten
@@ -35,9 +37,8 @@ Die Reiter „Proben an Bord“ und „Statistik“ zeigen, was du dabei hast un
 
 ## Ziel-Route (Galaxy Plotter)
 
-Reiter „Einstellungen“ → oben **„Ziel-Route (Galaxy Plotter)“** → Ziel eintragen (Name oder
-Koordinaten `X / Y / Z`) →
-**„Route berechnen“**. Das Schiff kommt aus dem Journal (Sprungweite steht daneben), Start ist
+Reiter „Einstellungen“ → oben **„Ziel-Route (Plotter)“** → Ziel eintragen (Name oder
+Koordinaten `X / Y / Z`) → **„Route berechnen“**. Das Schiff kommt aus dem Journal (Sprungweite steht daneben), Start ist
 deine Position; kennt Spansh Start oder Ziel nicht, beginnt bzw. endet die Route beim nächsten
 bekannten System.
 Geflogen wird wie oben; die Spalte „Hinweis“ zeigt Tankstopps und Neutronensterne.
@@ -60,12 +61,9 @@ doppelklicken), dann „Overlay über dem Spiel“ anhaken. Der Pfeil zeigt, woh
 ## Ohne Oberfläche (Terminal)
 
 ```powershell
-python optimizer.py --spansh             # Route online, ohne Export
-python optimizer.py                      # neuester Export + Position aus dem Journal
-python optimizer.py --ohne-besuchte 30   # Systeme der letzten 30 Tage auslassen
-python onhand.py                         # Proben dabei
+python optimizer.py --spansh             # Exo-Route online
+python onhand.py --no-pause              # Proben an Bord
 python stats.py --days 30                # Statistik
 ```
 
-Die `route.csv` lässt sich weiterhin in das EDMC-Plugin SpanshRouter laden (nicht gleichzeitig
-mit der Oberfläche nutzen, sonst kopieren beide).
+Mehr dazu (alle Optionen, SpanshRouter) in der README unter „Für Fortgeschrittene“.

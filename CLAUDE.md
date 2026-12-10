@@ -18,7 +18,7 @@ Hauptweg ist die tkinter-Oberfläche `gui.py`.
   Statistik / Meldungen (`RoutePanel`, `OnhandPanel`, `StatsPanel`, `MessagesPanel` bekommen
   beliebige Eltern-Frames). `RoutePanel` baut zwei Seiten: `_build_flight` = Reiter Route
   (Flugansicht: Knöpfe oben, Rest Tabelle, schmal ziehbar bis ~480 px) und `_build_settings` =
-  `settings_page` für den Reiter Einstellungen (einspaltig, oben Routenart Exo / Ziel-Route). Reiter Karte (`RouteMap`, Canvas,
+  `settings_page` für den Reiter Einstellungen (einspaltig, oben Routenart Exo / Ziel / Carrier). Reiter Karte (`RouteMap`, Canvas,
   wird vor `RoutePanel` erzeugt): `set_route(rows, coords_path)` liest `_coords.json` über
   `core.match_route_coords`, zeichnet X/Z (Norden = +Z), Fortschritt/Markierung kommen aus
   `RoutePanel` (`_show_progress` und Tabellenauswahl rufen `map.redraw()`, das nur im sichtbaren
@@ -50,7 +50,9 @@ Hauptweg ist die tkinter-Oberfläche `gui.py`.
   der Zwischenablage (Routensystem → Zeile danach; Tankstopp daneben → geplantes Ziel erneut;
   letztes System → Statusmeldung). Beim Start des Fensters wird nie kopiert. Ersetzt für Exo
   das EDMC-Plugin SpanshRouter.
-- `gui.bat` ist der einzige Doppelklick-Starter (startet `pythonw gui.py`, ohne Konsole).
+- `gui.bat` ist der einzige Doppelklick-Starter (sucht `pythonw`, dann `pyw -3`, dann `python`;
+  ohne Python ein Hinweis mit Download-Link). README ist für Einsteiger geschrieben
+  (Installation, Reiter, Fehlerbilder; Terminal/SpanshRouter/Dateien unter „Für Fortgeschrittene“).
   Die früheren `route*.bat`, `onhand.bat`, `stats.bat` sind entfernt (Nutzerwunsch).
 - `tests/test_core.py`: `unittest`-Tests für den Kern
 
